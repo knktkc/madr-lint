@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -85,12 +86,26 @@ function expectConfigError(r: CliResult, stderr: string): void {
   expect(r.status).toBe(2);
 }
 
-// #234: the stderr warning for an adrDir that lints nothing.
-function adrDirWarning(path: string, problem: string): string {
-  return `Warning: adrDir "${path}" ${problem}, so no files were linted. Check adrDir in the config (default "docs/adr"), or pass paths to lint.\n`;
+// #234: the stderr warning for an adrDir that lints nothing. `shown` is the
+// path as the warning prints it, quotes included.
+function adrDirWarning(shown: string, problem: string): string {
+  return `Warning: adrDir ${shown} ${problem}, so no files were linted. Check adrDir in the config (default "docs/adr"), or pass paths to lint.\n`;
 }
-const missing = (path: string): string => adrDirWarning(path, 'does not exist');
-const notDirectory = (path: string): string => adrDirWarning(path, 'is not a directory');
+const missing = (path: string): string => adrDirWarning(`"${path}"`, 'does not exist');
+const notDirectory = (path: string): string =>
+  adrDirWarning(`"${path}"`, 'is not a directory');
+
+function canSymlink(): boolean {
+  const probe = mkdtempSync(join(tmpdir(), 'madr-lint-can-link-'));
+  try {
+    symlinkSync('.', join(probe, 'link'), 'dir');
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+}
 
 function writeAdrDirConfig(dir: string, adrDir: string): void {
   writeFileSync(join(dir, '.madrlintrc.json'), JSON.stringify({ adrDir }));
@@ -561,6 +576,57 @@ describe('cli (end-to-end)', () => {
       const r = runCli(dir, ['--no-cache', 'wrong.md']);
       expect(r.stderr).toBe('');
       expect(r.status).toBe(1);
+    }, 30_000);
+
+    it.skipIf(!canSymlink())(
+      'does not warn when adrDir is a link to an existing empty directory',
+      () => {
+        mkdirSync(join(dir, 'decisions'));
+        symlinkSync('decisions', join(dir, 'adr'), 'dir');
+        writeAdrDirConfig(dir, 'adr');
+        const r = runCli(dir, ['--no-cache']);
+        expect(r.stderr).toBe('');
+        expect(r.stdout).toBe('No .md files to lint in adr\n');
+        expect(r.status).toBe(0);
+      },
+      30_000,
+    );
+
+    // A newline in adrDir used to start a second stderr line, which GitHub
+    // Actions reads as a workflow command under --format github. Windows
+    // rejects these characters in a path, so the stat there may not report
+    // the path as missing.
+    it.skipIf(process.platform === 'win32')(
+      'escapes control characters in adrDir so the warning stays one line',
+      () => {
+        writeAdrDirConfig(dir, 'docs/adrr\n::error::injected\u001b[31mRED\u007f\u0085 ');
+        const r = runCli(dir, ['--no-cache', '--format', 'github']);
+        expect(r.stderr).toBe(
+          adrDirWarning(
+            '"docs/adrr\\n::error::injected\\u001b[31mRED\\u007f\\u0085\\u2028"',
+            'does not exist',
+          ),
+        );
+        expect(r.status).toBe(0);
+      },
+      30_000,
+    );
+
+    it('shortens a long adrDir to 80 characters', () => {
+      const long = `docs/${'a'.repeat(145)}`;
+      writeAdrDirConfig(dir, long);
+      const r = runCli(dir, ['--no-cache']);
+      expect(r.stderr).toBe(adrDirWarning(`"${long.slice(0, 80)}…"`, 'does not exist'));
+      expect(r.status).toBe(0);
+    }, 30_000);
+
+    it('does not split a surrogate pair when it shortens adrDir', () => {
+      // The emoji's first half is the 80th character.
+      const long = `docs/${'a'.repeat(74)}\u{1F600}${'b'.repeat(20)}`;
+      writeAdrDirConfig(dir, long);
+      const r = runCli(dir, ['--no-cache']);
+      expect(r.stderr).toBe(adrDirWarning(`"docs/${'a'.repeat(74)}…"`, 'does not exist'));
+      expect(r.status).toBe(0);
     }, 30_000);
   });
 
