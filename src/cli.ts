@@ -72,6 +72,27 @@ function adrDirProblem(cwd: string, adrDir: string): string | null {
   }
 }
 
+// Same cap as the config error messages (MAX_SHOWN_LENGTH in core/config.ts).
+const MAX_SHOWN_LENGTH = 80;
+
+// A config value quoted for a one-line message. JSON.stringify escapes C0
+// controls; DEL, C1 controls and the Unicode line separators are escaped here
+// too, so a value cannot start a new line or a GitHub Actions workflow command.
+function showValue(text: string): string {
+  let cut = text;
+  if (cut.length > MAX_SHOWN_LENGTH) {
+    cut = cut.slice(0, MAX_SHOWN_LENGTH);
+    // Cutting between the halves of a surrogate pair leaves a broken character.
+    const last = cut.charCodeAt(cut.length - 1);
+    if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1);
+    cut = `${cut}…`;
+  }
+  return JSON.stringify(cut).replace(
+    /[\u007f-\u009f\u2028\u2029]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
+}
+
 const pkg = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
 ) as { version: string };
@@ -247,7 +268,7 @@ const main = defineCommand({
         const problem = adrDirProblem(cwd, config.adrDir);
         if (problem !== null) {
           console.error(
-            `Warning: adrDir "${config.adrDir}" ${problem}, so no files were linted. Check adrDir in the config (default "docs/adr"), or pass paths to lint.`,
+            `Warning: adrDir ${showValue(config.adrDir)} ${problem}, so no files were linted. Check adrDir in the config (default "docs/adr"), or pass paths to lint.`,
           );
         }
       }

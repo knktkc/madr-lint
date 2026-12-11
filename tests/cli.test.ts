@@ -599,7 +599,7 @@ describe('cli (end-to-end)', () => {
     it.skipIf(process.platform === 'win32')(
       'escapes control characters in adrDir so the warning stays one line',
       () => {
-        writeAdrDirConfig(dir, 'docs/adrr\n::error::injected\u001b[31mRED\u007f\u0085 ');
+        writeAdrDirConfig(dir, 'docs/adrr\n::error::injected\u001b[31mRED\u007f\u0085\u2028');
         const r = runCli(dir, ['--no-cache', '--format', 'github']);
         expect(r.stderr).toBe(
           adrDirWarning(
