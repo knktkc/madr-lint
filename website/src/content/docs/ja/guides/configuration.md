@@ -85,7 +85,7 @@ JSON での同等の記述（`.madrlintrc.json`）:
 |---|---|---|---|
 | `extends` | `string[]` | `[]` | 継承するプリセット。現在は `'madr-lint:recommended'`。未知の名前は設定エラーです（[未知の名前](#未知の名前)を参照）。 |
 | `madrVersion` | `'v2' \| 'v3' \| 'v4' \| 'auto'` | `'auto'` | 対象の MADR バージョン。メタデータの読み取り元を決めます（[MADR バージョン](#madr-バージョン) を参照）。`auto` はファイルごとに検出します。 |
-| `adrDir` | `string` | `'docs/adr'` | CLI でパスを渡さなかったときに lint されるディレクトリ。存在しない場合やディレクトリではない場合、CLI は警告を出して終了コード 0 で終了します。 |
+| `adrDir` | `string` | `'docs/adr'` | CLI でパスを渡さなかったときに lint されるディレクトリ。存在しない場合や、`.md` ではないファイルを指している場合、CLI は警告を出して終了コード 0 で終了します。 |
 | `rules` | `Record<string, RuleSeverity>` | `{}` | ルールごとの重大度とオプション（後述）。 |
 | `ignorePatterns` | `string[]` | `[]` | スキップするパス（[Ignore パターン](#ignore-パターン) を参照）。 |
 | `cache` | `boolean` | `true` | ファイル単位のコンテンツハッシュキャッシュを有効にします。 |
