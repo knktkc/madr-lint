@@ -87,7 +87,7 @@ The JSON equivalent (`.madrlintrc.json`):
 |---|---|---|---|
 | `extends` | `string[]` | `[]` | Presets to extend. Currently `'madr-lint:recommended'`. An unknown name is a config error (see [Unknown names](#unknown-names)). |
 | `madrVersion` | `'v2' \| 'v3' \| 'v4' \| 'auto'` | `'auto'` | Target MADR version. Selects where metadata is read from (see [MADR version](#madr-version)). `auto` detects per file. |
-| `adrDir` | `string` | `'docs/adr'` | Directory linted when no paths are passed on the CLI. |
+| `adrDir` | `string` | `'docs/adr'` | Directory linted when no paths are passed on the CLI. If it does not exist, the CLI prints a warning and exits `0`. |
 | `rules` | `Record<string, RuleSeverity>` | `{}` | Per-rule severity and options (see below). |
 | `ignorePatterns` | `string[]` | `[]` | Paths to skip (see [Ignore patterns](#ignore-patterns)). |
 | `cache` | `boolean` | `true` | Enable the per-file content-hash cache. |
