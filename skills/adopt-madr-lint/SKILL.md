@@ -6,7 +6,7 @@ allowed-tools: Bash(npm:*), Bash(pnpm:*), Bash(yarn:*), Bash(npx:*), Bash(node:*
 
 # adopt-madr-lint — roll out madr-lint on an existing repo
 
-Grounded against **madr-lint@0.4.0** (the latest published npm release as of
+Grounded against **madr-lint@0.6.0** (the latest published npm release as of
 this writing). `madr-lint init`
 ([#30](https://github.com/knktkc/madr-lint/issues/30)) has shipped — it
 auto-detects the ADR directory and the MADR version, writes the config,
@@ -79,8 +79,10 @@ npx madr-lint --version
 npx madr-lint init
 ```
 
-This detects the ADR directory (checking `docs/adr`, `docs/decisions`, and
-`adr` first, then falling back to a repo-wide scan), infers the MADR version
+This detects the ADR directory (the first of `docs/adr`, `docs/decisions`,
+`doc/adr`, `adr`, and `docs/architecture/decisions` that holds an `NNNN-*.md`
+file; it falls back to the `docs/adr` default and does not scan the rest of
+the repository), infers the MADR version
 from whatever ADRs it finds (a fixed version only when they all use the same
 metadata format, `auto` otherwise), writes `.madrlintrc.json` (or a TS
 config if the repo looks TS-first), and runs an initial lint pass:
@@ -168,7 +170,7 @@ npx madr-lint
 npx madr-lint --format json
 ```
 
-> **0.4.0 JSON shape** — each entry in `results[]` has `path`, `ruleName`,
+> **JSON shape** — each entry in `results[]` has `path`, `ruleName`,
 > `messageId`, `severity`, `message`, `data`, `suggestion` (a
 > machine-actionable fix, or `null` when the rule has none), `docsUrl` (the
 > rule's documentation page), and `fixable` (whether `--fix` can
@@ -180,6 +182,21 @@ npx madr-lint --format json
 
 Read `summary.total` (or the text reporter's final `N errors` / `N warnings`
 line).
+
+**Exit code `2` means the config is wrong, not the ADRs.** Since 0.6.0 a
+config mistake stops the run instead of being ignored: an unknown top-level
+key, rule name, or `extends` entry, an unknown `madrVersion`, an invalid
+value (`adrDir`, `ignorePatterns`, `cache`, `cacheLocation`, a rule
+severity), or a config file that cannot be loaded. The message lists every
+problem at once and suggests the closest valid name. Fix the config and
+re-run; do not baseline or suppress anything in response to exit `2`.
+
+A fixed `madrVersion` (`v2`, `v3`, `v4`) also selects where metadata is read
+from: `v2` reads the list under the title, `v3`/`v4` read YAML frontmatter,
+and `auto` reads both. If the first pass reports `madr/metadata-format`, the
+config names a version whose format some files do not use — switch to
+`madrVersion: "auto"` or move those files' metadata, rather than baselining
+the reports.
 
 ### Step 4: Run `--fix` before deciding what to do with the rest
 
@@ -304,8 +321,8 @@ Notes:
 - `actions/setup-node` must come **before** `knktkc/madr-lint@v0` — the
   action does not install Node itself.
 - The floating `v0` tag tracks the latest v0.x release; pin an exact tag
-  (`@v0.4.0`) for stricter reproducibility.
-- For production CI, prefer pinning `version: '0.4.0'` under `with:` over the
+  (`@v0.6.0`) for stricter reproducibility.
+- For production CI, prefer pinning `version: '0.6.0'` under `with:` over the
   default `latest` dist-tag, to protect against a hijacked `latest` publish.
 - To fail CI on any warning too, add `args: '--max-warnings 0'`.
 - For a monorepo with multiple ADR directories, set `path` to a
