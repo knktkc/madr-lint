@@ -440,6 +440,129 @@ describe('cli (end-to-end)', () => {
   });
 
   // ──────────────────────────────────────────────────────────────────────────
+  // An adrDir that does not exist lints nothing and exits 0, so a typo passed
+  // CI silently (#234). The CLI now warns on stderr; the exit code and the
+  // stdout line stay as they were.
+  // ──────────────────────────────────────────────────────────────────────────
+
+  describe('adrDir that does not exist (#234)', () => {
+    const missing = (path: string): string =>
+      `Warning: adrDir "${path}" does not exist, so no files were linted. Check adrDir in the config (default "docs/adr"), or pass paths to lint.\n`;
+    const notDirectory = (path: string): string =>
+      `Warning: adrDir "${path}" is not a directory, so no files were linted. Check adrDir in the config (default "docs/adr"), or pass paths to lint.\n`;
+
+    function writeConfig(adrDir: string): void {
+      writeFileSync(join(dir, '.madrlintrc.json'), JSON.stringify({ adrDir }));
+    }
+
+    it('warns on stderr and keeps stdout and exit 0', () => {
+      writeConfig('docs/adrr');
+      const r = runCli(dir, ['--no-cache']);
+      expect(r.stderr).toBe(missing('docs/adrr'));
+      expect(r.stdout).toBe('No .md files to lint in docs/adrr\n');
+      expect(r.status).toBe(0);
+    }, 30_000);
+
+    it('warns for the default docs/adr when no config exists', () => {
+      const r = runCli(dir, ['--no-cache']);
+      expect(r.stderr).toBe(missing('docs/adr'));
+      expect(r.stdout).toBe('No .md files to lint in docs/adr\n');
+      expect(r.status).toBe(0);
+    }, 30_000);
+
+    it('warns when adrDir names a file that is not .md', () => {
+      writeConfig('notes.txt');
+      writeFileSync(join(dir, 'notes.txt'), 'x\n');
+      const r = runCli(dir, ['--no-cache']);
+      expect(r.stderr).toBe(notDirectory('notes.txt'));
+      expect(r.stdout).toBe('No .md files to lint in notes.txt\n');
+      expect(r.status).toBe(0);
+    }, 30_000);
+
+    it('warns when a parent of adrDir is a file', () => {
+      writeConfig('notes.txt/adr');
+      writeFileSync(join(dir, 'notes.txt'), 'x\n');
+      const r = runCli(dir, ['--no-cache']);
+      expect(r.stderr).toBe(missing('notes.txt/adr'));
+      expect(r.status).toBe(0);
+    }, 30_000);
+
+    // config.ts rejects "" (#229) but lets a whitespace-only string through.
+    it('warns for a whitespace-only adrDir', () => {
+      writeConfig('  ');
+      const r = runCli(dir, ['--no-cache']);
+      expect(r.stderr).toBe(missing('  '));
+      expect(r.stdout).toBe('No .md files to lint in   \n');
+      expect(r.status).toBe(0);
+    }, 30_000);
+
+    it.for([
+      ['--format json'],
+      ['--format sarif'],
+      ['--format github'],
+      ['--fix'],
+      ['--fix-dry-run'],
+      ['--update-baseline'],
+      ['--quiet'],
+      ['--max-warnings 0'],
+    ] as const)('warns the same way with %s', { timeout: 30_000 }, ([flags]) => {
+      writeConfig('docs/adrr');
+      const r = runCli(dir, ['--no-cache', ...flags.split(' ')]);
+      expect(r.stderr).toBe(missing('docs/adrr'));
+      expect(r.stdout).toBe('No .md files to lint in docs/adrr\n');
+      expect(r.status).toBe(0);
+      expect(existsSync(join(dir, '.madr-lint', 'baseline.json'))).toBe(false);
+    });
+
+    // A repository with no ADRs yet must stay quiet.
+    it('does not warn for an existing empty directory', () => {
+      mkdirSync(join(dir, 'docs', 'adr'), { recursive: true });
+      const r = runCli(dir, ['--no-cache']);
+      expect(r.stderr).toBe('');
+      expect(r.stdout).toBe('No .md files to lint in docs/adr\n');
+      expect(r.status).toBe(0);
+    }, 30_000);
+
+    it('does not warn when every file in adrDir is ignored', () => {
+      writeFileSync(
+        join(dir, '.madrlintrc.json'),
+        JSON.stringify({ ignorePatterns: ['template.md'] }),
+      );
+      mkdirSync(join(dir, 'docs', 'adr'), { recursive: true });
+      writeFileSync(join(dir, 'docs', 'adr', 'template.md'), '# x\n');
+      const r = runCli(dir, ['--no-cache']);
+      expect(r.stderr).toBe('');
+      expect(r.stdout).toBe('No .md files to lint in docs/adr (1 ignored by config)\n');
+      expect(r.status).toBe(0);
+    }, 30_000);
+
+    it('lints an adrDir that names a .md file, without a warning', () => {
+      writeConfig('wrong.md');
+      writeFileSync(join(dir, 'wrong.md'), '# x\n');
+      const r = runCli(dir, ['--no-cache']);
+      expect(r.stderr).toBe('');
+      expect(r.stdout).toContain('madr/filename-format');
+      expect(r.status).toBe(1);
+    }, 30_000);
+
+    // Paths on the command line are out of scope for #234.
+    it('does not warn for a missing path given on the command line', () => {
+      const r = runCli(dir, ['--no-cache', 'nope']);
+      expect(r.stderr).toBe('');
+      expect(r.stdout).toBe('No .md files to lint in nope\n');
+      expect(r.status).toBe(0);
+    }, 30_000);
+
+    it('does not check adrDir when paths are given', () => {
+      writeConfig('docs/adrr');
+      writeFileSync(join(dir, 'wrong.md'), '# x\n');
+      const r = runCli(dir, ['--no-cache', 'wrong.md']);
+      expect(r.stderr).toBe('');
+      expect(r.status).toBe(1);
+    }, 30_000);
+  });
+
+  // ──────────────────────────────────────────────────────────────────────────
   // baseline × --quiet / --max-warnings interplay
   // lintFiles subtracts the baseline BEFORE returning diagnostics, so
   // baselined warnings never count toward --max-warnings, and
