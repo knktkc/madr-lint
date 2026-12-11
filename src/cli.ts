@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
 import { defineCommand, runMain } from 'citty';
 import { initCommand } from './commands/init.js';
@@ -53,6 +53,22 @@ function isInstance(err: unknown, cls: new (...args: never[]) => Error): boolean
     return err instanceof cls;
   } catch {
     return false;
+  }
+}
+
+// Called only after discovery found nothing to lint; the stat picks the
+// wording of the warning and is not followed by any file access (#234).
+function adrDirProblem(cwd: string, adrDir: string): string | null {
+  // Checked as a string: what a stat finds for a blank name depends on the
+  // platform's path handling.
+  if (adrDir.trim() === '') return 'does not exist';
+  try {
+    const stat = statSync(resolve(cwd, adrDir), { throwIfNoEntry: false });
+    if (stat === undefined) return 'does not exist';
+    return stat.isDirectory() ? null : 'is not a directory';
+  } catch {
+    // e.g. EACCES: the path may exist, so stay silent rather than guess.
+    return null;
   }
 }
 
@@ -227,6 +243,14 @@ const main = defineCommand({
     );
 
     if (files.length === 0) {
+      if (positionals.length === 0) {
+        const problem = adrDirProblem(cwd, config.adrDir);
+        if (problem !== null) {
+          console.error(
+            `Warning: adrDir "${config.adrDir}" ${problem}, so no files were linted. Check adrDir in the config (default "docs/adr"), or pass paths to lint.`,
+          );
+        }
+      }
       const skipped = allFiles.length - files.length;
       const note = skipped > 0 ? ` (${skipped} ignored by config)` : '';
       const where = inputs.length === 1 ? inputs[0] : inputs.join(', ');

@@ -85,6 +85,17 @@ function expectConfigError(r: CliResult, stderr: string): void {
   expect(r.status).toBe(2);
 }
 
+// #234: the stderr warning for an adrDir that lints nothing.
+function adrDirWarning(path: string, problem: string): string {
+  return `Warning: adrDir "${path}" ${problem}, so no files were linted. Check adrDir in the config (default "docs/adr"), or pass paths to lint.\n`;
+}
+const missing = (path: string): string => adrDirWarning(path, 'does not exist');
+const notDirectory = (path: string): string => adrDirWarning(path, 'is not a directory');
+
+function writeAdrDirConfig(dir: string, adrDir: string): void {
+  writeFileSync(join(dir, '.madrlintrc.json'), JSON.stringify({ adrDir }));
+}
+
 describe('cli (end-to-end)', () => {
   let dir: string;
 
@@ -446,17 +457,8 @@ describe('cli (end-to-end)', () => {
   // ──────────────────────────────────────────────────────────────────────────
 
   describe('adrDir that does not exist (#234)', () => {
-    const missing = (path: string): string =>
-      `Warning: adrDir "${path}" does not exist, so no files were linted. Check adrDir in the config (default "docs/adr"), or pass paths to lint.\n`;
-    const notDirectory = (path: string): string =>
-      `Warning: adrDir "${path}" is not a directory, so no files were linted. Check adrDir in the config (default "docs/adr"), or pass paths to lint.\n`;
-
-    function writeConfig(adrDir: string): void {
-      writeFileSync(join(dir, '.madrlintrc.json'), JSON.stringify({ adrDir }));
-    }
-
     it('warns on stderr and keeps stdout and exit 0', () => {
-      writeConfig('docs/adrr');
+      writeAdrDirConfig(dir, 'docs/adrr');
       const r = runCli(dir, ['--no-cache']);
       expect(r.stderr).toBe(missing('docs/adrr'));
       expect(r.stdout).toBe('No .md files to lint in docs/adrr\n');
@@ -471,7 +473,7 @@ describe('cli (end-to-end)', () => {
     }, 30_000);
 
     it('warns when adrDir names a file that is not .md', () => {
-      writeConfig('notes.txt');
+      writeAdrDirConfig(dir, 'notes.txt');
       writeFileSync(join(dir, 'notes.txt'), 'x\n');
       const r = runCli(dir, ['--no-cache']);
       expect(r.stderr).toBe(notDirectory('notes.txt'));
@@ -480,7 +482,7 @@ describe('cli (end-to-end)', () => {
     }, 30_000);
 
     it('warns when a parent of adrDir is a file', () => {
-      writeConfig('notes.txt/adr');
+      writeAdrDirConfig(dir, 'notes.txt/adr');
       writeFileSync(join(dir, 'notes.txt'), 'x\n');
       const r = runCli(dir, ['--no-cache']);
       expect(r.stderr).toBe(missing('notes.txt/adr'));
@@ -489,7 +491,7 @@ describe('cli (end-to-end)', () => {
 
     // config.ts rejects "" (#229) but lets a whitespace-only string through.
     it('warns for a whitespace-only adrDir', () => {
-      writeConfig('  ');
+      writeAdrDirConfig(dir, '  ');
       const r = runCli(dir, ['--no-cache']);
       expect(r.stderr).toBe(missing('  '));
       expect(r.stdout).toBe('No .md files to lint in   \n');
@@ -506,7 +508,7 @@ describe('cli (end-to-end)', () => {
       ['--quiet'],
       ['--max-warnings 0'],
     ] as const)('warns the same way with %s', { timeout: 30_000 }, ([flags]) => {
-      writeConfig('docs/adrr');
+      writeAdrDirConfig(dir, 'docs/adrr');
       const r = runCli(dir, ['--no-cache', ...flags.split(' ')]);
       expect(r.stderr).toBe(missing('docs/adrr'));
       expect(r.stdout).toBe('No .md files to lint in docs/adrr\n');
@@ -537,7 +539,7 @@ describe('cli (end-to-end)', () => {
     }, 30_000);
 
     it('lints an adrDir that names a .md file, without a warning', () => {
-      writeConfig('wrong.md');
+      writeAdrDirConfig(dir, 'wrong.md');
       writeFileSync(join(dir, 'wrong.md'), '# x\n');
       const r = runCli(dir, ['--no-cache']);
       expect(r.stderr).toBe('');
@@ -554,7 +556,7 @@ describe('cli (end-to-end)', () => {
     }, 30_000);
 
     it('does not check adrDir when paths are given', () => {
-      writeConfig('docs/adrr');
+      writeAdrDirConfig(dir, 'docs/adrr');
       writeFileSync(join(dir, 'wrong.md'), '# x\n');
       const r = runCli(dir, ['--no-cache', 'wrong.md']);
       expect(r.stderr).toBe('');
