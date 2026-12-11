@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
 import { defineCommand, runMain } from 'citty';
 import { initCommand } from './commands/init.js';
@@ -54,6 +54,61 @@ function isInstance(err: unknown, cls: new (...args: never[]) => Error): boolean
   } catch {
     return false;
   }
+}
+
+// Called only after discovery found nothing to lint; the stat picks the
+// wording of the warning and is not followed by any file access (#234).
+function adrDirProblem(cwd: string, adrDir: string): string | null {
+  // Checked as a string: what a stat finds for a blank name depends on the
+  // platform's path handling.
+  if (adrDir.trim() === '') return 'does not exist';
+  try {
+    const stat = statSync(resolve(cwd, adrDir), { throwIfNoEntry: false });
+    if (stat === undefined) return 'does not exist';
+    return stat.isDirectory() ? null : 'is not a directory';
+  } catch {
+    // e.g. EACCES: the path may exist, so stay silent rather than guess.
+    return null;
+  }
+}
+
+// Same cap as the config error messages (MAX_SHOWN_LENGTH in core/config.ts).
+const MAX_SHOWN_LENGTH = 80;
+
+// C0 and C1 controls, DEL, and the Unicode line and paragraph separators. Any
+// of them in a printed path could start a new line, and a line that starts
+// with "::" is a GitHub Actions workflow command.
+// oxlint-disable-next-line no-control-regex -- matching controls is the point
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
+const SHORT_ESCAPES: Readonly<Record<string, string>> = {
+  '\b': '\\b',
+  '\t': '\\t',
+  '\n': '\\n',
+  '\f': '\\f',
+  '\r': '\\r',
+};
+
+// Escapes the way JSON.stringify does, so a value without control characters
+// prints unchanged.
+function escapeControls(text: string): string {
+  return text.replace(
+    CONTROL_CHARACTERS,
+    (c) => SHORT_ESCAPES[c] ?? `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
+}
+
+// A config value quoted for a one-line message: cut to MAX_SHOWN_LENGTH, then
+// in JSON string form, with the controls JSON.stringify leaves alone escaped.
+function showValue(text: string): string {
+  let cut = text;
+  if (cut.length > MAX_SHOWN_LENGTH) {
+    cut = cut.slice(0, MAX_SHOWN_LENGTH);
+    // Cutting between the halves of a surrogate pair leaves a broken character.
+    const last = cut.charCodeAt(cut.length - 1);
+    if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1);
+    cut = `${cut}…`;
+  }
+  return escapeControls(JSON.stringify(cut));
 }
 
 const pkg = JSON.parse(
@@ -206,7 +261,7 @@ const main = defineCommand({
         found = findAdrFilesWithinRoot(input, cwd);
       } catch (err) {
         if (err instanceof PathOutsideRootError) {
-          console.error(err.message);
+          console.error(escapeControls(err.message));
           process.exit(2);
         }
         throw err;
@@ -227,9 +282,17 @@ const main = defineCommand({
     );
 
     if (files.length === 0) {
+      if (positionals.length === 0) {
+        const problem = adrDirProblem(cwd, config.adrDir);
+        if (problem !== null) {
+          console.error(
+            `Warning: adrDir ${showValue(config.adrDir)} ${problem}, so no files were linted. Check adrDir in the config (default "docs/adr"), or pass paths to lint.`,
+          );
+        }
+      }
       const skipped = allFiles.length - files.length;
       const note = skipped > 0 ? ` (${skipped} ignored by config)` : '';
-      const where = inputs.length === 1 ? inputs[0] : inputs.join(', ');
+      const where = inputs.map(escapeControls).join(', ');
       console.log(`No .md files to lint in ${where}${note}`);
       process.exit(0);
     }
@@ -244,7 +307,7 @@ const main = defineCommand({
       cacheDirFlag !== undefined || isInside(cwd, resolve(cwd, cacheDir));
     if (!cacheAllowed) {
       console.error(
-        `Warning: ignoring cacheLocation "${cacheDir}" because it is outside the working directory. Use --cache-dir to choose this location.`,
+        `Warning: ignoring cacheLocation "${escapeControls(cacheDir)}" because it is outside the working directory. Use --cache-dir to choose this location.`,
       );
     }
     const cacheEnabled = cacheAllowed && (args.cache ?? config.cache) === true;

@@ -16,6 +16,9 @@ One or more files or directories to lint. Directories are searched recursively
 for `.md` files.
 
 When omitted, `madr-lint` lints the configured `adrDir` (default: `docs/adr`).
+If that `adrDir` does not exist, or names a file that is not a `.md` file,
+`madr-lint` prints a warning on stderr and exits `0`. An existing empty
+directory gets no warning.
 
 ```bash
 # lint the configured adrDir
