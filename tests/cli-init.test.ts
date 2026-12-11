@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -156,6 +157,23 @@ describe('cli init (end-to-end)', () => {
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
   });
+
+  // #233: init on an ADR directory with an unreadable subdirectory.
+  // Permissions are restored before the assertions so afterEach can remove
+  // the temp dir even when one fails.
+  const cannotChmod = process.platform === 'win32' || process.getuid?.() === 0;
+
+  function runInitWithLockedDir(args: string[]): CliResult {
+    writeAdr(dir, 'docs/adr/0001-a.md', VALID_V3_ADR);
+    writeAdr(dir, 'docs/adr/locked/0002-b.md', VALID_V3_ADR);
+    const locked = join(dir, 'docs/adr/locked');
+    chmodSync(locked, 0o000);
+    try {
+      return runCliCapture(dir, args);
+    } finally {
+      chmodSync(locked, 0o755);
+    }
+  }
 
   it('scaffolds .madrlintrc.json in a fresh (non-TS) directory', () => {
     const r = runCli(dir, ['init']);
@@ -456,6 +474,39 @@ text
       expect(r.stderr).toMatch(/--dir/);
       expect(existsSync(join(dir, '.madrlintrc.json'))).toBe(false);
     }, 30_000);
+  });
+
+  // ──────────────────────────────────────────────────────────────────────
+  // #233: an unreadable subdirectory must not crash init after the config
+  // is written. The initial lint is skipped with a one-line note.
+  // ──────────────────────────────────────────────────────────────────────
+
+  describe('unreadable subdirectory in the ADR directory (#233)', () => {
+    it.skipIf(cannotChmod)(
+      'skips the initial lint with a one-line note, keeps the config, and exits 0',
+      () => {
+        const r = runInitWithLockedDir(['init']);
+        expect.soft(r.stderr).not.toMatch(/^\s+at /m);
+        expect.soft(r.stderr.match(/^Note: .*initial lint.*$/gm)).toHaveLength(1);
+        expect.soft(r.stderr).toMatch(/^Note: skipped the initial lint/m);
+        expect(existsSync(join(dir, '.madrlintrc.json'))).toBe(true);
+        expect(r.status).toBe(0);
+      },
+      30_000,
+    );
+
+    it.skipIf(cannotChmod)(
+      'keeps --json output parseable and reports no files checked',
+      () => {
+        const r = runInitWithLockedDir(['init', '--json']);
+        expect(r.status).toBe(0);
+        const summary = JSON.parse(r.stdout) as Record<string, unknown>;
+        expect(summary.written).toBe(true);
+        expect(summary.filesChecked).toBe(0);
+        expect(r.stderr).toMatch(/^Note: skipped the initial lint/m);
+      },
+      30_000,
+    );
   });
 
   // ──────────────────────────────────────────────────────────────────────
