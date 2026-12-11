@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -1427,6 +1427,47 @@ describe('core/config', () => {
       expect(() => loadConfig(dir)).toThrow(ConfigFileNotFoundError);
       expect(() => loadConfig(dir)).toThrow(message);
     });
+
+    // Discovery skipped a name existsSync could not see before #237; reading
+    // instead must not turn those into load failures.
+    it.skipIf(process.platform === 'win32')(
+      'skips a self-looping symlink named like a config file',
+      () => {
+        symlinkSync('.madrlintrc.json', join(dir, '.madrlintrc.json'));
+        writeFileSync(join(dir, 'madr-lint.config.mjs'), `export default { adrDir: 'later' };`);
+        expect(loadConfig(dir).adrDir).toBe('later');
+      },
+    );
+
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+      'skips a symlink into a directory it cannot enter',
+      () => {
+        const locked = join(dir, 'locked');
+        mkdirSync(locked);
+        writeFileSync(join(locked, 'c.json'), JSON.stringify({ adrDir: 'hidden' }));
+        symlinkSync(join(locked, 'c.json'), join(dir, '.madrlintrc.json'));
+        chmodSync(locked, 0o000);
+        try {
+          expect(loadConfig(dir).adrDir).toBe('docs/adr');
+        } finally {
+          chmodSync(locked, 0o755);
+        }
+      },
+    );
+
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+      'still fails on a config file it cannot read',
+      () => {
+        const path = join(dir, '.madrlintrc.json');
+        writeFileSync(path, '{}');
+        chmodSync(path, 0o000);
+        try {
+          expect(() => loadConfig(dir)).toThrow(/EACCES/);
+        } finally {
+          chmodSync(path, 0o644);
+        }
+      },
+    );
 
     it('stops at a directory named like a config file before a later config file (#237)', () => {
       mkdirSync(join(dir, '.madrlintrc.json'));
