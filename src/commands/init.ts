@@ -110,11 +110,13 @@ export const initCommand = defineCommand({
     // suggest --update-baseline on legacy repos. Never fails init: a lint
     // crash is reported but the scaffold already succeeded.
     let files: string[] = [];
+    let lintSkipped = false;
     try {
       files = findAdrFilesWithinRoot(adrDir, cwd);
     } catch (err) {
       // The config is already written, so a walk error (e.g. EACCES on an
       // unreadable subdirectory, #233) must not turn init into a failure.
+      lintSkipped = true;
       if (err instanceof PathOutsideRootError) {
         console.error(`Note: skipped the initial lint. ${err.message}`);
       } else {
@@ -183,6 +185,7 @@ export const initCommand = defineCommand({
           filesChecked,
           errors,
           warnings,
+          lintSkipped,
         }),
       );
     }
