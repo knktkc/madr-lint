@@ -82,7 +82,7 @@
     "@types/picomatch": "^4.0.3",
     "fast-check": "^4.11.0",
     "oxlint": "^1.94.0",
-    "tinybench": "^6.2.3",
+    "tinybench": "^6.2.5",
     "tsup": "^9.0.0",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
