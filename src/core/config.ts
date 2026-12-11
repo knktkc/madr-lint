@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createJiti } from 'jiti';
 import { recommended } from '../configs/recommended.js';
@@ -70,18 +70,27 @@ export class ConfigFileNotFoundError extends Error {
  * Throws `SyntaxError` or other load errors if the file is malformed.
  */
 export function loadConfigFromPath(filePath: string): ResolvedConfig {
-  // Race-free error classification: fs check-APIs (existsSync/statSync) before
-  // a use are TOCTOU by construction (CodeQL js/file-system-race). Reading IS
-  // the use, so classify its errors instead: ENOENT/EISDIR carry exactly the
-  // two cases we distinguish, with no check-then-use window.
-  let raw: string;
+  const raw = readConfigFile(filePath);
+  if (raw === undefined) {
+    throw new ConfigFileNotFoundError(`Config file not found: ${filePath}`);
+  }
+  return loadConfigSource(filePath, raw);
+}
+
+/**
+ * Reads a config file, or returns undefined when nothing is at the path.
+ *
+ * Race-free error classification: fs check-APIs (existsSync/statSync) before
+ * a use are TOCTOU by construction (CodeQL js/file-system-race). Reading IS
+ * the use, so classify its errors instead: ENOENT/EISDIR carry exactly the
+ * two cases we distinguish, with no check-then-use window.
+ */
+function readConfigFile(filePath: string): string | undefined {
   try {
-    raw = readFileSync(filePath, 'utf8');
+    return readFileSync(filePath, 'utf8');
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT') {
-      throw new ConfigFileNotFoundError(`Config file not found: ${filePath}`);
-    }
+    if (code === 'ENOENT') return undefined;
     // A directory exists on disk but jiti's failure reads like a missing
     // npm package ("Cannot find module") — fail with an honest message instead.
     if (code === 'EISDIR') {
@@ -91,6 +100,9 @@ export function loadConfigFromPath(filePath: string): ResolvedConfig {
     }
     throw err;
   }
+}
+
+function loadConfigSource(filePath: string, raw: string): ResolvedConfig {
   if (filePath.endsWith('.json')) {
     return resolveExtends(JSON.parse(raw) as unknown);
   }
@@ -109,14 +121,11 @@ export function loadConfigFromPath(filePath: string): ResolvedConfig {
 export function loadConfig(cwd: string): ResolvedConfig {
   for (const name of CONFIG_FILES) {
     const path = resolve(cwd, name);
-    if (!existsSync(path)) continue;
-
-    if (name.endsWith('.json')) {
-      return resolveExtends(JSON.parse(readFileSync(path, 'utf8')) as unknown);
-    }
-
-    const { config, origin } = loadModule(path);
-    return resolveExtends(config, origin);
+    // A directory named like a config file still ends the walk, with the same
+    // message as `--config` on it (#237).
+    const raw = readConfigFile(path);
+    if (raw === undefined) continue;
+    return loadConfigSource(path, raw);
   }
   return resolveExtends({});
 }
