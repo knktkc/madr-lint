@@ -628,6 +628,58 @@ describe('cli (end-to-end)', () => {
       expect(r.stderr).toBe(adrDirWarning(`"docs/${'a'.repeat(74)}…"`, 'does not exist'));
       expect(r.status).toBe(0);
     }, 30_000);
+    // The stdout line printed the target raw too, so a newline in adrDir or a
+    // path still started a second line (a workflow command under
+    // --format github). A value without control characters prints as before.
+    describe.skipIf(process.platform === 'win32')('control characters on the other lines', () => {
+      it('escapes them in the stdout line for adrDir', () => {
+        writeAdrDirConfig(dir, 'docs/adrr\n::error::injected\u001b[31mRED\u007f\u0085\u2028');
+        const r = runCli(dir, ['--no-cache', '--format', 'github']);
+        expect(r.stdout).toBe(
+          'No .md files to lint in docs/adrr\\n::error::injected\\u001b[31mRED\\u007f\\u0085\\u2028\n',
+        );
+        expect(r.status).toBe(0);
+      }, 30_000);
+
+      it('escapes them in the stdout line for paths on the command line', () => {
+        const r = runCli(dir, ['--no-cache', 'a\n::error::x', 'b\tc']);
+        expect(r.stdout).toBe('No .md files to lint in a\\n::error::x, b\\tc\n');
+        expect(r.stderr).toBe('');
+        expect(r.status).toBe(0);
+      }, 30_000);
+
+      it('escapes them in the cacheLocation warning', () => {
+        writeFileSync(
+          join(dir, '.madrlintrc.json'),
+          JSON.stringify({ cacheLocation: '../c\n::error::x' }),
+        );
+        writeFileSync(join(dir, 'wrong.md'), '# x\n');
+        const r = runCli(dir, ['wrong.md']);
+        expect(r.stderr).toBe(
+          'Warning: ignoring cacheLocation "../c\\n::error::x" because it is outside the working directory. Use --cache-dir to choose this location.\n',
+        );
+        expect(r.status).toBe(1);
+      }, 30_000);
+
+      it.skipIf(!canSymlink())(
+        'escapes them in the error for a link that leaves the working directory',
+        () => {
+          const outside = mkdtempSync(join(tmpdir(), 'madr-lint-outside-'));
+          try {
+            symlinkSync(outside, join(dir, 'out\n::error::x'), 'dir');
+            writeAdrDirConfig(dir, 'out\n::error::x');
+            const r = runCli(dir, ['--no-cache']);
+            expect(r.stderr).toBe(
+              '"out\\n::error::x" is a symbolic link path that resolves outside the working directory. Run from a directory that contains the target, or pass the real path.\n',
+            );
+            expect(r.status).toBe(2);
+          } finally {
+            rmSync(outside, { recursive: true, force: true });
+          }
+        },
+        30_000,
+      );
+    });
   });
 
   // ──────────────────────────────────────────────────────────────────────────
