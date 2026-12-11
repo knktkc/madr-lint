@@ -4,6 +4,11 @@
 # Mirrors the root supply-chain guard (see /pnpm-workspace.yaml).
 minimumReleaseAge: 4320
 
-# Security floor for esbuild (transitive via vite) — same as the root guard.
+# Security floors for transitive dependencies.
+# - esbuild (via vite): same as the root guard.
+# - css-what (via astro > svgo, css-select): GHSA-4x64-245j-54h4,
+#   GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff are fixed in 8.1.0, but svgo 4.1.0
+#   and css-select 6.0.0 still ask for ^7. Remove once svgo depends on ^8.
 overrides:
   esbuild: '>=0.28.1 <0.29'
+  css-what: '>=8.1.0 <9'
