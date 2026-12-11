@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -163,16 +164,20 @@ describe('cli init (end-to-end)', () => {
   // the temp dir even when one fails.
   const cannotChmod = process.platform === 'win32' || process.getuid?.() === 0;
 
-  function runInitWithLockedDir(args: string[]): CliResult {
-    writeAdr(dir, 'docs/adr/0001-a.md', VALID_V3_ADR);
-    writeAdr(dir, 'docs/adr/locked/0002-b.md', VALID_V3_ADR);
-    const locked = join(dir, 'docs/adr/locked');
+  function runInitWithUnreadable(relDir: string, args: string[]): CliResult {
+    const locked = join(dir, relDir);
     chmodSync(locked, 0o000);
     try {
       return runCliCapture(dir, args);
     } finally {
       chmodSync(locked, 0o755);
     }
+  }
+
+  function runInitWithLockedDir(args: string[]): CliResult {
+    writeAdr(dir, 'docs/adr/0001-a.md', VALID_V3_ADR);
+    writeAdr(dir, 'docs/adr/locked/0002-b.md', VALID_V3_ADR);
+    return runInitWithUnreadable('docs/adr/locked', args);
   }
 
   it('scaffolds .madrlintrc.json in a fresh (non-TS) directory', () => {
@@ -507,7 +512,57 @@ text
       },
       30_000,
     );
+
+    // With no NNNN-*.md at the top level, detection falls back to docs/adr.
+    // filesChecked is then 0 because the lint never looked, so the epilogue
+    // must not call the directory empty.
+    it.skipIf(cannotChmod)(
+      'does not claim that no ADRs exist when a subdirectory cannot be read',
+      () => {
+        writeAdr(dir, 'docs/adr/sub/0001-a.md', VALID_V3_ADR);
+        writeAdr(dir, 'docs/adr/locked/0002-b.md', VALID_V3_ADR);
+        const r = runInitWithUnreadable('docs/adr/locked', ['init']);
+        expect(r.status).toBe(0);
+        expect(r.stdout).not.toMatch(/no existing ADRs found/i);
+        expect(r.stdout).toMatch(/initial lint was skipped/i);
+      },
+      30_000,
+    );
+
+    it.skipIf(cannotChmod)(
+      'does not claim that no ADRs exist when the ADR directory cannot be read',
+      () => {
+        writeAdr(dir, 'docs/adr/0001-a.md', VALID_V3_ADR);
+        const r = runInitWithUnreadable('docs/adr', ['init']);
+        expect(r.status).toBe(0);
+        expect(r.stdout).not.toMatch(/no existing ADRs found/i);
+        expect(r.stdout).toMatch(/initial lint was skipped/i);
+      },
+      30_000,
+    );
   });
+
+  // The pre-existing skip path (a link out of the working directory) reached
+  // the same "no existing ADRs found" epilogue.
+  it.skipIf(process.platform === 'win32')(
+    'does not claim that no ADRs exist when docs/adr links outside the working directory',
+    () => {
+      const outside = mkdtempSync(join(tmpdir(), 'madr-lint-init-outside-'));
+      try {
+        writeFileSync(join(outside, '0001-a.md'), VALID_V3_ADR);
+        mkdirSync(join(dir, 'docs'));
+        symlinkSync(outside, join(dir, 'docs/adr'));
+        const r = runCliCapture(dir, ['init']);
+        expect(r.status).toBe(0);
+        expect(r.stderr).toMatch(/^Note: skipped the initial lint\. "docs\/adr"/m);
+        expect(r.stdout).not.toMatch(/no existing ADRs found/i);
+        expect(r.stdout).toMatch(/initial lint was skipped/i);
+      } finally {
+        rmSync(outside, { recursive: true, force: true });
+      }
+    },
+    30_000,
+  );
 
   // ──────────────────────────────────────────────────────────────────────
   // Regression: the plain (non-init) command must keep working exactly as

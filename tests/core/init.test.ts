@@ -520,5 +520,41 @@ describe('core/init', () => {
       expect(text).toMatch(/docs\/adr/);
       expect(text).toMatch(/--update-baseline/);
     });
+
+    it('fallback with a skipped initial lint must not claim no ADRs were found (#233)', () => {
+      // filesChecked is 0 because the lint never looked (unreadable
+      // directory, or a link out of the working directory), not because the
+      // directory is empty.
+      const text = buildEpilogue({
+        adrDir: 'docs/adr',
+        adrDirSource: 'fallback',
+        configPath: '.madrlintrc.json',
+        filesChecked: 0,
+        errors: 0,
+        warnings: 0,
+        lintSkipped: true,
+      });
+      expect(text).not.toMatch(/no existing ADRs found/i);
+      expect(text).not.toMatch(/created nothing yet/i);
+      expect(text).toMatch(/initial lint was skipped/i);
+      expect(text).toMatch(/docs\/adr/);
+    });
+
+    it.for(['detected', 'override'] as const)(
+      'a skipped initial lint leaves the %s epilogue unchanged',
+      (adrDirSource) => {
+        const input = {
+          adrDir: 'docs/adr',
+          adrDirSource,
+          configPath: '.madrlintrc.json',
+          filesChecked: 0,
+          errors: 0,
+          warnings: 0,
+        };
+        expect(buildEpilogue({ ...input, lintSkipped: true })).toBe(
+          buildEpilogue(input),
+        );
+      },
+    );
   });
 });
