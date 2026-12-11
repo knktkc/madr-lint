@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createJiti } from 'jiti';
 import { recommended } from '../configs/recommended.js';
@@ -123,7 +123,17 @@ export function loadConfig(cwd: string): ResolvedConfig {
     const path = resolve(cwd, name);
     // A directory named like a config file still ends the walk, with the same
     // message as `--config` on it (#237).
-    const raw = readConfigFile(path);
+    let raw: string | undefined;
+    try {
+      raw = readConfigFile(path);
+    } catch (err) {
+      // Discovery has always skipped what existsSync cannot see, such as a
+      // looping symlink or one into a directory it cannot enter. existsSync
+      // runs only after the read failed, to classify that failure, and nothing
+      // is used after it, so there is no check-then-use window.
+      if (existsSync(path)) throw err;
+      continue;
+    }
     if (raw === undefined) continue;
     return loadConfigSource(path, raw);
   }
