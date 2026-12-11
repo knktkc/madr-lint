@@ -75,9 +75,30 @@ function adrDirProblem(cwd: string, adrDir: string): string | null {
 // Same cap as the config error messages (MAX_SHOWN_LENGTH in core/config.ts).
 const MAX_SHOWN_LENGTH = 80;
 
-// A config value quoted for a one-line message. JSON.stringify escapes C0
-// controls; DEL, C1 controls and the Unicode line separators are escaped here
-// too, so a value cannot start a new line or a GitHub Actions workflow command.
+// C0 and C1 controls, DEL, and the Unicode line and paragraph separators. Any
+// of them in a printed path could start a new line, and a line that starts
+// with "::" is a GitHub Actions workflow command.
+// oxlint-disable-next-line no-control-regex -- matching controls is the point
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
+const SHORT_ESCAPES: Readonly<Record<string, string>> = {
+  '\b': '\\b',
+  '\t': '\\t',
+  '\n': '\\n',
+  '\f': '\\f',
+  '\r': '\\r',
+};
+
+// Escapes the way JSON.stringify does, so a value without control characters
+// prints unchanged.
+function escapeControls(text: string): string {
+  return text.replace(
+    CONTROL_CHARACTERS,
+    (c) => SHORT_ESCAPES[c] ?? `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
+}
+
+// A config value quoted for a one-line message: cut to MAX_SHOWN_LENGTH, then
+// in JSON string form, with the controls JSON.stringify leaves alone escaped.
 function showValue(text: string): string {
   let cut = text;
   if (cut.length > MAX_SHOWN_LENGTH) {
@@ -87,10 +108,7 @@ function showValue(text: string): string {
     if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1);
     cut = `${cut}…`;
   }
-  return JSON.stringify(cut).replace(
-    /[\u007f-\u009f\u2028\u2029]/g,
-    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
-  );
+  return escapeControls(JSON.stringify(cut));
 }
 
 const pkg = JSON.parse(
@@ -243,7 +261,7 @@ const main = defineCommand({
         found = findAdrFilesWithinRoot(input, cwd);
       } catch (err) {
         if (err instanceof PathOutsideRootError) {
-          console.error(err.message);
+          console.error(escapeControls(err.message));
           process.exit(2);
         }
         throw err;
@@ -274,7 +292,7 @@ const main = defineCommand({
       }
       const skipped = allFiles.length - files.length;
       const note = skipped > 0 ? ` (${skipped} ignored by config)` : '';
-      const where = inputs.length === 1 ? inputs[0] : inputs.join(', ');
+      const where = inputs.map(escapeControls).join(', ');
       console.log(`No .md files to lint in ${where}${note}`);
       process.exit(0);
     }
@@ -289,7 +307,7 @@ const main = defineCommand({
       cacheDirFlag !== undefined || isInside(cwd, resolve(cwd, cacheDir));
     if (!cacheAllowed) {
       console.error(
-        `Warning: ignoring cacheLocation "${cacheDir}" because it is outside the working directory. Use --cache-dir to choose this location.`,
+        `Warning: ignoring cacheLocation "${escapeControls(cacheDir)}" because it is outside the working directory. Use --cache-dir to choose this location.`,
       );
     }
     const cacheEnabled = cacheAllowed && (args.cache ?? config.cache) === true;
