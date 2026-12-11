@@ -6,7 +6,7 @@ allowed-tools: Bash(npx:*), Bash(ls:*), Bash(find:*), Bash(cat:*), Bash(grep:*),
 
 # new-adr — author a new MADR ADR that lints clean
 
-Grounded against **madr-lint@0.4.0** (the latest published npm release) and
+Grounded against **madr-lint@0.6.0** (the latest published npm release) and
 the upstream MADR templates
 ([v4](https://github.com/adr/madr/blob/develop/template/adr-template.md),
 [v2.1.2](https://github.com/adr/madr/blob/2.1.2/template/template.md)).
