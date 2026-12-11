@@ -227,6 +227,8 @@ export interface EpilogueInput {
   filesChecked: number;
   errors: number;
   warnings: number;
+  /** The initial lint never walked the directory, so filesChecked says nothing about it. */
+  lintSkipped?: boolean;
 }
 
 /**
@@ -238,15 +240,18 @@ export function buildEpilogue(input: EpilogueInput): string {
   // The fallback note may only claim emptiness when the initial lint saw
   // nothing: detection scans candidate top levels, but the lint is recursive,
   // so a nested-only ADR tree is 'fallback' WITH filesChecked > 0 — claiming
-  // "created nothing yet" beside real findings would contradict itself.
+  // "created nothing yet" beside real findings would contradict itself. A
+  // skipped lint saw nothing because it never looked (#233).
   const dirNote =
     input.adrDirSource === 'detected'
       ? '(detected)'
       : input.adrDirSource === 'override'
         ? '(from --dir)'
-        : input.filesChecked === 0
-          ? '(default — no existing ADRs found, so init created nothing yet; add your first ADR here)'
-          : '(default — no NNNN-*.md at its top level, though the initial lint found Markdown files nested inside)';
+        : input.lintSkipped === true
+          ? '(default — the initial lint was skipped, so init could not check it for ADRs)'
+          : input.filesChecked === 0
+            ? '(default — no existing ADRs found, so init created nothing yet; add your first ADR here)'
+            : '(default — no NNNN-*.md at its top level, though the initial lint found Markdown files nested inside)';
 
   const lines = [
     `Wrote ${input.configPath}`,
