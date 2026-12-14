@@ -1,0 +1,12 @@
+---
+"madr-lint": patch
+---
+
+An ADR directory or subdirectory that madr-lint cannot read, or an ADR file it cannot read, now stops the run with one line on stderr and exit code 2 ([#257](https://github.com/knktkc/madr-lint/issues/257)). Before, both cases ended with a stack trace and exit code 1, the same exit code as lint errors, so CI could not tell them apart. The line names the path relative to the working directory and the reason:
+
+```text
+Cannot read directory "docs/adr/locked": permission denied (EACCES).
+Cannot read file "docs/adr/0002-b.md": permission denied (EACCES).
+```
+
+This applies to every mode, including `--format json`, `--fix`, `--fix-dry-run`, and `--update-baseline`. No file is linted, and nothing is written: no cache, no baseline, and no fixed file. A file that is removed or replaced between the directory walk and the read gets the same line with its own reason. `madr-lint init` is unchanged: it still writes the config, prints a note in place of the initial lint result, and exits 0.
