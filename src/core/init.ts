@@ -40,9 +40,11 @@ export interface AdrDirDetection {
  */
 export function detectAdrDir(cwd: string): AdrDirDetection {
   for (const candidate of ADR_DIR_CANDIDATES) {
-    if (!isRealDirectory(resolve(cwd, candidate), cwd)) continue;
     let entries: Dirent[];
     try {
+      // The lstat inside throws too, e.g. EACCES below a directory without
+      // search permission, or ENOTDIR below a file (#257).
+      if (!isRealDirectory(resolve(cwd, candidate), cwd)) continue;
       entries = readdirSync(resolve(cwd, candidate), { withFileTypes: true });
     } catch {
       continue; // absent or unreadable — not a candidate

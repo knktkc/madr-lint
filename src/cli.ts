@@ -122,7 +122,9 @@ function exitIfUnreadable(err: unknown, cwd: string): void {
   if (!isInstance(err, UnreadablePathError)) return;
   const { path, kind, reason, code } = err as UnreadablePathError;
   const shown = toPosix(relative(cwd, path)) || '.';
-  console.error(escapeControls(`Cannot read ${kind} "${shown}": ${reason} (${code}).`));
+  // `path`: the target could not be looked up, so its kind is unknown.
+  const what = kind === 'path' ? '' : `${kind} `;
+  console.error(escapeControls(`Cannot read ${what}"${shown}": ${reason} (${code}).`));
   process.exit(2);
 }
 

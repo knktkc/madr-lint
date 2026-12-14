@@ -1,10 +1,10 @@
 import {
-  existsSync,
   readdirSync,
   readFileSync,
   realpathSync,
   statSync,
   type Dirent,
+  type Stats,
 } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
@@ -19,7 +19,8 @@ export class PathOutsideRootError extends Error {
 
 // Errors from opening a path that the user's environment causes: permissions,
 // or a file that changed between the walk and the read. Other codes keep
-// surfacing as they are, since they may point at a bug.
+// surfacing as they are, since they may point at a bug, or at the process
+// rather than the path (EMFILE, ENFILE).
 const UNREADABLE_REASONS: Readonly<Record<string, string>> = {
   EACCES: 'permission denied',
   EPERM: 'operation not permitted',
@@ -27,9 +28,14 @@ const UNREADABLE_REASONS: Readonly<Record<string, string>> = {
   ENOTDIR: 'not a directory',
   EISDIR: 'is a directory',
   ELOOP: 'too many levels of symbolic links',
-  EMFILE: 'too many open files',
-  ENFILE: 'too many open files in system',
 };
+
+/**
+ * What could not be read. `path` is a target that could not even be looked
+ * up, such as one below a directory without search permission, so whether
+ * it is a file or a directory is unknown.
+ */
+export type UnreadableKind = 'directory' | 'file' | 'path';
 
 /**
  * A directory the walk cannot list, or a file the lint cannot read (#257). The
@@ -37,13 +43,13 @@ const UNREADABLE_REASONS: Readonly<Record<string, string>> = {
  */
 export class UnreadablePathError extends Error {
   readonly path: string;
-  readonly kind: 'directory' | 'file';
+  readonly kind: UnreadableKind;
   readonly code: string;
   readonly reason: string;
 
   constructor(
     path: string,
-    kind: 'directory' | 'file',
+    kind: UnreadableKind,
     code: string,
     reason: string,
     cause: Error,
@@ -65,7 +71,7 @@ export class UnreadablePathError extends Error {
 export function asUnreadable(
   err: unknown,
   path: string,
-  kind: 'directory' | 'file',
+  kind: UnreadableKind,
 ): unknown {
   if (!(err instanceof Error)) return err;
   const { code, syscall } = err as NodeJS.ErrnoException;
@@ -92,14 +98,24 @@ export function readAdrFile(path: string): string {
  * - If the target is a `.md` file: returns just that file. A link counts only
  *   if its target is also named `.md`.
  * - If the target is a non-`.md` file or does not exist: returns `[]`.
+ * - If the target cannot be looked up for lack of permission (on it or on a
+ *   directory above it): throws `UnreadablePathError` (#257).
  *
  * The empty-array fallback lets the CLI print "No .md files found" rather
  * than crashing — the caller decides whether that is an error.
  */
 export function findAdrFiles(target: string): string[] {
-  if (!existsSync(target)) return [];
-
-  const stat = statSync(target);
+  let stat: Stats | undefined;
+  try {
+    stat = statSync(target, { throwIfNoEntry: false });
+  } catch (err) {
+    // Every other failure keeps meaning "not there", as existsSync() did:
+    // ENOTDIR (which Node 22 throws despite throwIfNoEntry), ELOOP, a null byte.
+    const { code } = err as NodeJS.ErrnoException;
+    if (code === 'EACCES' || code === 'EPERM') throw asUnreadable(err, target, 'path');
+    return [];
+  }
+  if (stat === undefined) return [];
   if (stat.isFile()) {
     return target.endsWith('.md') && realpathSync(target).endsWith('.md')
       ? [target]
