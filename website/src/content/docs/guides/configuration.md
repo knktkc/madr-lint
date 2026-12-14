@@ -239,6 +239,20 @@ The contents of `options` are checked when the rule runs, as described in
 
 See the [Rules reference](/rules/) for the options each rule accepts.
 
+### Plain values in a JavaScript config
+
+A config written in JavaScript or TypeScript should export plain data: strings,
+numbers, booleans, lists, and plain objects. madr-lint reads some values more
+than once in a run: to validate them, to compute the cache key, and to pass
+`options` to a rule. Two kinds of value are therefore not supported:
+
+- A getter or a `Proxy` that returns a different value on each read. The value
+  that was validated may not be the value a rule receives.
+- Rule `options` that contain themselves (a cycle). The run can stop with a
+  `RangeError` and a stack trace.
+
+A JSON config cannot contain either.
+
 ## Presets
 
 ### `madr-lint:recommended`
