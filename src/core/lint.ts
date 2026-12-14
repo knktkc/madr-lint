@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { applyBaseline, type Baseline } from './baseline.js';
 import {
@@ -10,6 +10,7 @@ import {
   type CacheEntry,
   type CacheManifest,
 } from './cache.js';
+import { readAdrFile } from './discover.js';
 import {
   applyEditsCounted,
   collectProjectFixes,
@@ -121,7 +122,7 @@ export function lintFiles(opts: LintOptions): LintResult {
   // path-based rules (e.g. no-broken-links) work consistently on Windows.
   const fileEntries = opts.files.map((absolutePath) => ({
     relativePath: toPosix(relative(opts.cwd, absolutePath)),
-    content: readFileSync(absolutePath, 'utf8'),
+    content: readAdrFile(absolutePath),
   }));
 
   // Partition rules by kind.
@@ -322,7 +323,7 @@ export function lintAndFix(opts: LintAndFixOptions): LintAndFixResult {
 
   for (const absPath of opts.files) {
     const relativePath = toPosix(relative(opts.cwd, absPath));
-    const original = readFileSync(absPath, 'utf8');
+    const original = readAdrFile(absPath);
 
     // `lint` returns the REPORTED (post-suppression, post-baseline) diagnostics
     // for the given content, carrying live fix thunks. `lastHidden` tracks the

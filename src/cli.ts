@@ -21,7 +21,12 @@ import {
   resolveExtends,
   type ResolvedConfig,
 } from './core/config.js';
-import { findAdrFilesWithinRoot, isInside, PathOutsideRootError } from './core/discover.js';
+import {
+  findAdrFilesWithinRoot,
+  isInside,
+  PathOutsideRootError,
+  UnreadablePathError,
+} from './core/discover.js';
 import { SymlinkedPathError } from './core/safe-fs.js';
 import { unifiedDiff } from './core/fix.js';
 import { shouldIgnore } from './core/ignore.js';
@@ -109,6 +114,16 @@ function showValue(text: string): string {
     cut = `${cut}…`;
   }
   return escapeControls(JSON.stringify(cut));
+}
+
+// The walk or the lint could not open a path (#257). One line, exit 2, before
+// anything is written. Returns for any other error so the caller rethrows it.
+function exitIfUnreadable(err: unknown, cwd: string): void {
+  if (!isInstance(err, UnreadablePathError)) return;
+  const { path, kind, reason, code } = err as UnreadablePathError;
+  const shown = toPosix(relative(cwd, path)) || '.';
+  console.error(escapeControls(`Cannot read ${kind} "${shown}": ${reason} (${code}).`));
+  process.exit(2);
 }
 
 const pkg = JSON.parse(
@@ -264,6 +279,7 @@ const main = defineCommand({
           console.error(escapeControls(err.message));
           process.exit(2);
         }
+        exitIfUnreadable(err, cwd);
         throw err;
       }
       for (const file of found) {
@@ -434,6 +450,7 @@ const main = defineCommand({
           console.error(`Invalid rule options in config: ${err.message}`);
           process.exit(2);
         }
+        exitIfUnreadable(err, cwd);
         throw err;
       }
 
@@ -491,6 +508,7 @@ const main = defineCommand({
         console.error(`Invalid rule options in config: ${err.message}`);
         process.exit(2);
       }
+      exitIfUnreadable(err, cwd);
       throw err;
     }
 
