@@ -121,7 +121,8 @@ export function findAdrFiles(target: string): string[] {
     stat = statSync(target, { throwIfNoEntry: false });
   } catch (err) {
     // Every other failure keeps meaning "not there", as existsSync() did:
-    // ENOTDIR (which Node 22 throws despite throwIfNoEntry), ELOOP, a null byte.
+    // ENOTDIR (which older Node 22 releases throw despite throwIfNoEntry),
+    // ELOOP, a null byte.
     const { code } = err as NodeJS.ErrnoException;
     if (code === 'EACCES' || code === 'EPERM') throw asUnreadable(err, target, 'path');
     return [];

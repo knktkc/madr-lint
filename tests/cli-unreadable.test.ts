@@ -191,6 +191,35 @@ describe.skipIf(cannotChmod)('CLI unreadable paths (#257)', () => {
     expect(r.status).toBe(2);
   }, 30_000);
 
+  // The fixable file stays readable, outside the lock, and is passed first, so
+  // a fix or a cache written before the second path fails would show here.
+  const SUB_MODES = [
+    ['--fix'],
+    ['--update-baseline'],
+    ['--fix-dry-run'],
+    ['--format', 'json'],
+    ['--no-cache'],
+  ].map((args) => ({ args, label: args.join(' ') }));
+  it.for(SUB_MODES)(
+    'writes nothing when a later path is under an unreadable subdirectory: $label',
+    { timeout: 30_000 },
+    ({ args }) => {
+      mkdirSync(join(dir, 'docs/adr/sub'));
+      writeFileSync(join(dir, 'docs/adr/sub/0002-b.md'), FIXABLE);
+      const r = runLocked(
+        { name: '', locked: 'docs/adr/sub', restore: 0o755, setup: () => {}, line: '' },
+        [FIXABLE_PATH, 'docs/adr/sub/0002-b.md', ...args],
+      );
+      expect.soft(r.stderr).toBe(
+        'Cannot read "docs/adr/sub/0002-b.md": permission denied (EACCES).\n',
+      );
+      expect.soft(r.stdout).toBe('');
+      expect.soft(readFileSync(join(dir, FIXABLE_PATH), 'utf8')).toBe(FIXABLE);
+      expect.soft(existsSync(join(dir, '.madr-lint'))).toBe(false);
+      expect(r.status).toBe(2);
+    },
+  );
+
   // A control character in the name must not split the message.
   it('keeps the message on one line for a name with a line break', () => {
     const locked = join(dir, 'docs/adr/lo\nck');

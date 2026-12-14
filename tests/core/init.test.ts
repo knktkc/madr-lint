@@ -132,7 +132,8 @@ describe('core/init', () => {
       },
     );
 
-    // Node 22 throws ENOTDIR here even with throwIfNoEntry: false.
+    // lstatSync throws ENOTDIR below a file even with throwIfNoEntry: false,
+    // on every Node version tested (22.11.0, 22.23.4, 24.22.1).
     it('skips candidates below a file', () => {
       writeFileSync(join(dir, 'docs'), 'not a directory');
       expect(detectAdrDir(dir)).toEqual({ adrDir: 'docs/adr', source: 'fallback' });
