@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.6.1
+
+### Patch Changes
+
+- [#255](https://github.com/knktkc/madr-lint/pull/255) [`3eb93d5`](https://github.com/knktkc/madr-lint/commit/3eb93d596e40c2bb92e0277f5fa2ad87be5f3417) Thanks [@knktkc](https://github.com/knktkc)! - A directory named like a config file that madr-lint looks for (such as `madr-lint.config.ts` or `.madrlintrc.json`) now fails with one line, `Failed to load config "madr-lint.config.ts": Config path is a directory, not a file: <path>`, giving the same reason as `--config` on that path, instead of a multi-line `Cannot find module … Require stack:` message or a raw `EISDIR` error ([#237](https://github.com/knktkc/madr-lint/issues/237)). The exit code stays 2.
+
+- [#254](https://github.com/knktkc/madr-lint/pull/254) [`c0143a5`](https://github.com/knktkc/madr-lint/commit/c0143a5bbf001354ddff1102f416550325e03dff) Thanks [@knktkc](https://github.com/knktkc)! - `madr-lint init` no longer ends with a stack trace and exit code 1 when the ADR directory contains a subdirectory it cannot read ([#233](https://github.com/knktkc/madr-lint/issues/233)). It writes the config, skips the initial lint with a one-line note, and exits 0. When the initial lint is skipped, for this reason or because `docs/adr` is a symbolic link out of the working directory, the summary no longer says that no existing ADRs were found; it says the lint was skipped.
+
+- [#256](https://github.com/knktkc/madr-lint/pull/256) [`4ce3640`](https://github.com/knktkc/madr-lint/commit/4ce3640209e097444d6fa9d128d21ab38b92267f) Thanks [@knktkc](https://github.com/knktkc)! - Warn when the configured `adrDir` does not exist ([#234](https://github.com/knktkc/madr-lint/issues/234)). With no paths on the command line, an `adrDir` that does not exist (such as the typo `docs/adrr`), holds only whitespace, or names a file that is not a `.md` file linted nothing and exited 0. The only output was `No .md files to lint in docs/adrr` on stdout, which reads like an empty ADR directory, so CI passed. The CLI now also prints one line on stderr:
+  
+  ```text
+  Warning: adrDir "docs/adrr" does not exist, so no files were linted. Check adrDir in the config (default "docs/adr"), or pass paths to lint.
+  ```
+  
+  The exit code stays 0 and the warning goes to stderr, so `--format json` and the other formats are not affected. A run with no config in a repository that has no `docs/adr` now shows this warning too. An existing empty directory, such as a repository with no ADRs yet, gets no warning. Paths given on the command line are not checked. The warning cuts `adrDir` to its first 80 characters and then prints it as a JSON string, so quotes, backslashes, and control characters are escaped (`docs\adrr` shows as `"docs\\adrr"`) and the warning stays on one line. The `No .md files to lint in …` line, the `cacheLocation` warning, and the error for a link that leaves the working directory now escape control characters in the paths they print; a path without control characters prints as before.
+
 ## 0.6.0
 
 ### Minor Changes
