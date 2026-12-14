@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync, type Stats } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
 import { defineCommand, runMain } from 'citty';
 import { initCommand } from './commands/init.js';
@@ -24,6 +24,7 @@ import {
 import {
   findAdrFilesWithinRoot,
   isInside,
+  isMissingPathError,
   PathOutsideRootError,
   UnreadablePathError,
 } from './core/discover.js';
@@ -67,14 +68,16 @@ function adrDirProblem(cwd: string, adrDir: string): string | null {
   // Checked as a string: what a stat finds for a blank name depends on the
   // platform's path handling.
   if (adrDir.trim() === '') return 'does not exist';
+  let stat: Stats | undefined;
   try {
-    const stat = statSync(resolve(cwd, adrDir), { throwIfNoEntry: false });
-    if (stat === undefined) return 'does not exist';
-    return stat.isDirectory() ? null : 'is not a directory';
-  } catch {
-    // e.g. EACCES: the path may exist, so stay silent rather than guess.
-    return null;
+    stat = statSync(resolve(cwd, adrDir), { throwIfNoEntry: false });
+  } catch (err) {
+    // Any other error, e.g. EACCES: the path may exist, so stay silent rather
+    // than guess.
+    return isMissingPathError(err) ? 'does not exist' : null;
   }
+  if (stat === undefined) return 'does not exist';
+  return stat.isDirectory() ? null : 'is not a directory';
 }
 
 // Same cap as the config error messages (MAX_SHOWN_LENGTH in core/config.ts).

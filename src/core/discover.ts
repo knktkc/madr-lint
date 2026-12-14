@@ -80,6 +80,17 @@ export function asUnreadable(
   return reason === undefined ? err : new UnreadablePathError(path, kind, code, reason, err);
 }
 
+/**
+ * Whether a stat error means nothing is at the path. Older Node 22 releases
+ * throw ENOTDIR from `statSync(…, { throwIfNoEntry: false })` for a path below
+ * a file, where newer Node returns undefined.
+ */
+export function isMissingPathError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const { code } = err as NodeJS.ErrnoException;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
 /** `readFileSync(path, 'utf8')` that throws `UnreadablePathError` (#257). */
 export function readAdrFile(path: string): string {
   try {
