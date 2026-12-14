@@ -2,7 +2,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { findAdrFiles, findAdrFilesWithinRoot } from '../../src/core/discover.js';
+import {
+  findAdrFiles,
+  findAdrFilesWithinRoot,
+  isMissingPathError,
+} from '../../src/core/discover.js';
 
 describe('core/discover', () => {
   let dir: string;
@@ -72,5 +76,28 @@ describe('core/discover', () => {
     it('returns empty array when target is a non-existent file', () => {
       expect(findAdrFiles(join(dir, 'nope.md'))).toEqual([]);
     });
+  });
+});
+
+function systemError(code: string): NodeJS.ErrnoException {
+  return Object.assign(new Error(`${code}: stat '/x'`), { code, syscall: 'stat' });
+}
+
+// Whether a stat error means "nothing is there". Older Node 22 releases
+// (22.11.0 at least) throw ENOTDIR from statSync(…, { throwIfNoEntry: false })
+// for a path below a file, where newer Node returns undefined; both must read
+// as missing. Built errors keep this independent of the Node version.
+describe('isMissingPathError', () => {
+  it.for(['ENOENT', 'ENOTDIR'])('treats %s as missing', (code) => {
+    expect(isMissingPathError(systemError(code))).toBe(true);
+  });
+
+  it.for(['EACCES', 'EPERM', 'ELOOP', 'EIO'])('does not treat %s as missing', (code) => {
+    expect(isMissingPathError(systemError(code))).toBe(false);
+  });
+
+  it('does not treat a value that is not an error as missing', () => {
+    expect(isMissingPathError({ code: 'ENOENT' })).toBe(false);
+    expect(isMissingPathError(undefined)).toBe(false);
   });
 });

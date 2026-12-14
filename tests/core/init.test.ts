@@ -116,6 +116,29 @@ describe('core/init', () => {
       expect(result).toEqual({ adrDir: 'docs/adr', source: 'fallback' });
     });
 
+    // #257: a candidate under a directory that cannot be searched is not a
+    // candidate; detection moves on instead of throwing.
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+      'skips candidates under a directory that cannot be searched',
+      () => {
+        writeAdr(join(dir, 'docs/adr'), '0001-a.md', NO_METADATA);
+        writeAdr(join(dir, 'doc/adr'), '0001-b.md', NO_METADATA);
+        chmodSync(join(dir, 'docs'), 0o000);
+        try {
+          expect(detectAdrDir(dir)).toEqual({ adrDir: 'doc/adr', source: 'detected' });
+        } finally {
+          chmodSync(join(dir, 'docs'), 0o755);
+        }
+      },
+    );
+
+    // lstatSync throws ENOTDIR below a file even with throwIfNoEntry: false,
+    // on every Node version tested (22.11.0, 22.23.4, 24.22.1).
+    it('skips candidates below a file', () => {
+      writeFileSync(join(dir, 'docs'), 'not a directory');
+      expect(detectAdrDir(dir)).toEqual({ adrDir: 'docs/adr', source: 'fallback' });
+    });
+
     it('detects docs/adr when it contains an NNNN-*.md file', () => {
       writeAdr(join(dir, 'docs/adr'), '0001-use-x.md', NO_METADATA);
       const result = detectAdrDir(dir);

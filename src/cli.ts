@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync, type Stats } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
 import { defineCommand, runMain } from 'citty';
 import { initCommand } from './commands/init.js';
@@ -21,7 +21,13 @@ import {
   resolveExtends,
   type ResolvedConfig,
 } from './core/config.js';
-import { findAdrFilesWithinRoot, isInside, PathOutsideRootError } from './core/discover.js';
+import {
+  findAdrFilesWithinRoot,
+  isInside,
+  isMissingPathError,
+  PathOutsideRootError,
+  UnreadablePathError,
+} from './core/discover.js';
 import { SymlinkedPathError } from './core/safe-fs.js';
 import { unifiedDiff } from './core/fix.js';
 import { shouldIgnore } from './core/ignore.js';
@@ -62,14 +68,16 @@ function adrDirProblem(cwd: string, adrDir: string): string | null {
   // Checked as a string: what a stat finds for a blank name depends on the
   // platform's path handling.
   if (adrDir.trim() === '') return 'does not exist';
+  let stat: Stats | undefined;
   try {
-    const stat = statSync(resolve(cwd, adrDir), { throwIfNoEntry: false });
-    if (stat === undefined) return 'does not exist';
-    return stat.isDirectory() ? null : 'is not a directory';
-  } catch {
-    // e.g. EACCES: the path may exist, so stay silent rather than guess.
-    return null;
+    stat = statSync(resolve(cwd, adrDir), { throwIfNoEntry: false });
+  } catch (err) {
+    // Any other error, e.g. EACCES: the path may exist, so stay silent rather
+    // than guess.
+    return isMissingPathError(err) ? 'does not exist' : null;
   }
+  if (stat === undefined) return 'does not exist';
+  return stat.isDirectory() ? null : 'is not a directory';
 }
 
 // Same cap as the config error messages (MAX_SHOWN_LENGTH in core/config.ts).
@@ -109,6 +117,18 @@ function showValue(text: string): string {
     cut = `${cut}…`;
   }
   return escapeControls(JSON.stringify(cut));
+}
+
+// The walk or the lint could not open a path (#257). One line, exit 2, before
+// anything is written. Returns for any other error so the caller rethrows it.
+function exitIfUnreadable(err: unknown, cwd: string): void {
+  if (!isInstance(err, UnreadablePathError)) return;
+  const { path, kind, reason, code } = err as UnreadablePathError;
+  const shown = toPosix(relative(cwd, path)) || '.';
+  // `path`: the target could not be looked up, so its kind is unknown.
+  const what = kind === 'path' ? '' : `${kind} `;
+  console.error(escapeControls(`Cannot read ${what}"${shown}": ${reason} (${code}).`));
+  process.exit(2);
 }
 
 const pkg = JSON.parse(
@@ -264,6 +284,7 @@ const main = defineCommand({
           console.error(escapeControls(err.message));
           process.exit(2);
         }
+        exitIfUnreadable(err, cwd);
         throw err;
       }
       for (const file of found) {
@@ -434,6 +455,7 @@ const main = defineCommand({
           console.error(`Invalid rule options in config: ${err.message}`);
           process.exit(2);
         }
+        exitIfUnreadable(err, cwd);
         throw err;
       }
 
@@ -491,6 +513,7 @@ const main = defineCommand({
         console.error(`Invalid rule options in config: ${err.message}`);
         process.exit(2);
       }
+      exitIfUnreadable(err, cwd);
       throw err;
     }
 
