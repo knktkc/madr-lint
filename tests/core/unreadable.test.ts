@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { findAdrFiles } from '../../src/core/discover.js';
+import { findAdrFiles, findAdrFilesWithinRoot } from '../../src/core/discover.js';
 import { lintAndFix, lintFiles } from '../../src/core/lint.js';
 import statusEnum from '../../src/rules/status-enum/index.js';
 
@@ -42,6 +42,12 @@ describe('unreadable paths (#257)', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  function lockedDocs<T>(fn: () => T): T {
+    mkdirSync(join(dir, 'docs/adr'), { recursive: true });
+    writeFileSync(join(dir, 'docs/adr/0001-a.md'), '# a');
+    return withLocked(join(dir, 'docs'), 0o755, fn);
+  }
+
   describe('findAdrFiles', () => {
     it.skipIf(cannotChmod)('throws an UnreadablePathError for a subdirectory it cannot read', () => {
       writeFileSync(join(dir, '0001-a.md'), '# a');
@@ -58,6 +64,43 @@ describe('unreadable paths (#257)', () => {
       expect((err as Error).message).toBe(
         `EACCES: permission denied, scandir '${locked}'`,
       );
+    });
+  });
+
+  // existsSync() called a target under an unsearchable directory absent.
+  describe('a target under a directory that cannot be searched', () => {
+    it.skipIf(cannotChmod)('throws an UnreadablePathError naming the target', () => {
+      const target = join(dir, 'docs/adr');
+      const err = lockedDocs(() => thrownBy(() => findAdrFiles(target)));
+      expect(err).toMatchObject({
+        name: 'UnreadablePathError',
+        path: target,
+        kind: 'path',
+        code: 'EACCES',
+      });
+    });
+
+    it.skipIf(cannotChmod)('does the same through findAdrFilesWithinRoot', () => {
+      for (const input of ['docs/adr', 'docs/adr/0001-a.md']) {
+        const err = lockedDocs(() => thrownBy(() => findAdrFilesWithinRoot(input, dir)));
+        expect(err).toMatchObject({ name: 'UnreadablePathError', kind: 'path', code: 'EACCES' });
+      }
+    });
+  });
+
+  // A target that is not there keeps returning [], as with existsSync().
+  describe('a target that does not exist', () => {
+    it('returns [] below a file (ENOTDIR)', () => {
+      writeFileSync(join(dir, 'file.md'), '# a');
+      expect(findAdrFiles(join(dir, 'file.md', 'x'))).toEqual([]);
+    });
+
+    it('returns [] for a missing path (ENOENT)', () => {
+      expect(findAdrFiles(join(dir, 'missing', 'adr'))).toEqual([]);
+    });
+
+    it('returns [] for a path with a null byte', () => {
+      expect(findAdrFiles(join(dir, 'a\u0000b'))).toEqual([]);
     });
   });
 

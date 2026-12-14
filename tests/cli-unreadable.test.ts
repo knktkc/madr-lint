@@ -52,6 +52,8 @@ interface Case {
   restore: number;
   setup: (dir: string) => void;
   line: string;
+  /** Path given on the command line, and its line, when not `locked`. */
+  arg?: { path: string; line: string };
 }
 
 const CASES: Case[] = [
@@ -73,6 +75,19 @@ const CASES: Case[] = [
       writeFileSync(join(dir, 'docs/adr/0002-b.md'), FIXABLE);
     },
     line: 'Cannot read file "docs/adr/0002-b.md": permission denied (EACCES).',
+  },
+  {
+    // The target cannot even be looked up, so the line names the target as
+    // given and does not say whether it is a file or a directory.
+    name: 'a target under a directory that cannot be searched',
+    locked: 'docs',
+    restore: 0o755,
+    setup: () => {},
+    line: 'Cannot read "docs/adr": permission denied (EACCES).',
+    arg: {
+      path: 'docs/adr/0001-a.md',
+      line: 'Cannot read "docs/adr/0001-a.md": permission denied (EACCES).',
+    },
   },
 ];
 
@@ -128,8 +143,9 @@ describe.skipIf(cannotChmod)('CLI unreadable paths (#257)', () => {
 
     it('does the same for the path given on the command line', () => {
       c.setup(dir);
-      const r = runLocked(c, [c.locked]);
-      expect.soft(r.stderr).toBe(`${c.line}\n`);
+      const arg = c.arg ?? { path: c.locked, line: c.line };
+      const r = runLocked(c, [arg.path]);
+      expect.soft(r.stderr).toBe(`${arg.line}\n`);
       expect.soft(r.stdout).toBe('');
       expect(r.status).toBe(2);
     }, 30_000);
@@ -160,6 +176,20 @@ describe.skipIf(cannotChmod)('CLI unreadable paths (#257)', () => {
       expect(r.status).toBe(2);
     }, 30_000);
   });
+
+  it('stops for a file given on the command line under an unreadable subdirectory', () => {
+    mkdirSync(join(dir, 'docs/adr/sub'));
+    writeFileSync(join(dir, 'docs/adr/sub/0002-b.md'), FIXABLE);
+    const r = runLocked(
+      { name: '', locked: 'docs/adr/sub', restore: 0o755, setup: () => {}, line: '' },
+      ['docs/adr/sub/0002-b.md'],
+    );
+    expect.soft(r.stderr).toBe(
+      'Cannot read "docs/adr/sub/0002-b.md": permission denied (EACCES).\n',
+    );
+    expect.soft(r.stdout).toBe('');
+    expect(r.status).toBe(2);
+  }, 30_000);
 
   // A control character in the name must not split the message.
   it('keeps the message on one line for a name with a line break', () => {
@@ -192,6 +222,22 @@ describe.skipIf(cannotChmod)('CLI unreadable paths (#257)', () => {
       expect.soft(r.stderr).toBe(
         `Note: skipped the initial lint (EACCES: permission denied, scandir '${real}/docs/adr/locked'); the config was still written.\n`,
       );
+      expect(r.status).toBe(0);
+    }, 30_000);
+
+    // New in #257: before, the ADR directory looked absent and init said no
+    // ADRs were found.
+    it('skips the initial lint with a Note when docs cannot be searched', () => {
+      const c = CASES[2]!;
+      rmSync(join(dir, '.madrlintrc.json'));
+      // The child's process.cwd() is the real path (/private/var on macOS).
+      const real = realpathSync(dir);
+      const r = runLocked(c, ['init']);
+      expect.soft(r.stderr).toBe(
+        `Note: skipped the initial lint (EACCES: permission denied, stat '${real}/docs/adr'); the config was still written.\n`,
+      );
+      expect.soft(r.stdout).toMatch(/initial lint was skipped/i);
+      expect.soft(r.stdout).not.toMatch(/no existing ADRs found/i);
       expect(r.status).toBe(0);
     }, 30_000);
 
