@@ -2,11 +2,12 @@
 "madr-lint": patch
 ---
 
-An ADR directory or subdirectory that madr-lint cannot read, or an ADR file it cannot read, now stops the run with one line on stderr and exit code 2 ([#257](https://github.com/knktkc/madr-lint/issues/257)). Before, both cases ended with a stack trace and exit code 1, the same exit code as lint errors, so CI could not tell them apart. The line names the path relative to the working directory and the reason:
+An ADR directory or subdirectory that madr-lint cannot read, or an ADR file it cannot read, now stops the run with one line on stderr and exit code 2 ([#257](https://github.com/knktkc/madr-lint/issues/257)). Before, both cases ended with a stack trace and exit code 1, the same exit code as lint errors, so CI could not tell them apart. A path below a directory madr-lint cannot search (for example `docs/adr` after `chmod 000 docs`) looked absent instead: the run linted nothing and exited 0. It now stops the same way. The line names the path relative to the working directory and the reason:
 
 ```text
 Cannot read directory "docs/adr/locked": permission denied (EACCES).
 Cannot read file "docs/adr/0002-b.md": permission denied (EACCES).
+Cannot read "docs/adr": permission denied (EACCES).
 ```
 
-This applies to every mode, including `--format json`, `--fix`, `--fix-dry-run`, and `--update-baseline`. No file is linted, and nothing is written: no cache, no baseline, and no fixed file. A file that is removed or replaced between the directory walk and the read gets the same line with its own reason. `madr-lint init` is unchanged: it still writes the config, prints a note in place of the initial lint result, and exits 0.
+This applies to every mode, including `--format json`, `--fix`, `--fix-dry-run`, and `--update-baseline`. No file is linted, and nothing is written: no cache, no baseline, and no fixed file. A file that is removed or replaced between the directory walk and the read gets the same line with its own reason. `madr-lint init` still writes the config, prints a note in place of the initial lint result, and exits 0. It now does the same when the directory above the ADR directory cannot be searched, where it used to stop with a stack trace and exit code 1.
