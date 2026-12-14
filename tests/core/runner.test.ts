@@ -492,24 +492,7 @@ describe('core/runner', () => {
   describe('multi-file isolation', () => {
     it('does not leak state across runRulesOnFile calls', () => {
       const seen: Array<{ path: string; count: number }> = [];
-      const rule = dummyRule({
-        create(): RuleListeners {
-          let local = 0;
-          return {
-            enter: {
-              heading() {
-                local++;
-              },
-            },
-            exit: {
-              root() {
-                // Recording per-call counter (closure scoped to each create() call)
-                // demonstrates that state is per invocation, not global.
-              },
-            },
-          };
-        },
-      });
+      const rule = dummyRule();
       // Spy: rebind create to track calls
       let calls = 0;
       const spyRule = dummyRule({
