@@ -145,10 +145,21 @@ madr-lint --fix-dry-run
 読み取り専用などの理由で `--fix` が書き込めないファイルがあっても、ほかのファイルには
 書き込みます。書き込めなかったファイルごとに標準エラー出力へ 1 行を出し、終了コード `2` で
 終了します。残った問題はすべての修正を書き込んだ前提で計算しているため、どの形式でも
-標準出力には何も出しません。原因を取り除いてから、もう一度 `--fix` を実行してください。
+標準出力には何も出しません。
+
+行が理由で終わっている場合、そのファイルは変更されていません。原因を取り除いてから、
+もう一度 `--fix` を実行してください。
 
 ```text
 Cannot write file "docs/adr/0002-b.md": permission denied (EACCES).
+```
+
+ディスクの空き容量不足などで、ファイルを開いた後に書き込みが失敗した場合は、ファイルが
+空になったり途中で切れたりしている可能性があります。その場合は行の最後にその旨を出します。
+ファイルを元に戻してから、もう一度 `--fix` を実行してください。
+
+```text
+Cannot write file "docs/adr/0002-b.md": no space left on device (ENOSPC). The file may be incomplete; restore it from version control.
 ```
 
 ドライラン diff の出力先は `--format` によって決まり、機械可読な標準出力が汚れる
@@ -296,6 +307,9 @@ madr-lint --cache-dir .cache/madr-lint
 Warning: the cache was not used: Cannot read file ".madr-lint/cache/manifest.json": permission denied (EACCES).
 ```
 
+`.madr-lint/cache` がファイルになっている場合など、キャッシュの保存だけができないときは、
+警告が `Warning: the cache was not saved:` で始まります。
+
 ## ベースライン
 
 すでに違反があるリポジトリに `madr-lint` を導入しますか？ それらを
@@ -323,6 +337,11 @@ madr-lint --no-baseline
 ```text
 Cannot read file ".madr-lint/baseline.json": permission denied (EACCES).
 ```
+
+検索権限のない `.madr-lint` ディレクトリは、中にベースラインがなくても終了コード `2` に
+なります。`madr-lint` からは有無を確認できないためです。`--update-baseline` がベースラインを
+書き込めない場合は、1 行を出して終了コード `2` で終了します。キャッシュも同じディレクトリに
+あるときは、その行の前にキャッシュの警告が出ることがあります。
 
 詳しいワークフローは
 [既存リポジトリへの導入](/ja/guides/adopting-existing-repo/)ガイドを参照してください。

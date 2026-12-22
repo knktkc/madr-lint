@@ -152,11 +152,21 @@ written).
 If `--fix` cannot write a file, for example because it is read-only, it still
 writes the others. It prints one line on stderr for each file it could not write
 and exits `2`. Stdout stays empty in every format, because the remaining problems
-were computed as if every fix had been written. Correct the cause and run `--fix`
-again:
+were computed as if every fix had been written.
+
+If the line ends with the reason, the file was not changed. Correct the cause and
+run `--fix` again:
 
 ```text
 Cannot write file "docs/adr/0002-b.md": permission denied (EACCES).
+```
+
+If the write failed after the file was opened, for example because the disk is
+full, the file may be empty or cut short. The line then says so. Restore the file
+before you run `--fix` again:
+
+```text
+Cannot write file "docs/adr/0002-b.md": no space left on device (ENOSPC). The file may be incomplete; restore it from version control.
 ```
 
 Where the dry-run diff goes depends on `--format`, so machine-readable stdout is
@@ -309,6 +319,9 @@ and the exit code are the same as with `--no-cache`:
 Warning: the cache was not used: Cannot read file ".madr-lint/cache/manifest.json": permission denied (EACCES).
 ```
 
+If the cache cannot be saved, for example because `.madr-lint/cache` is a
+file, the warning starts with `Warning: the cache was not saved:` instead.
+
 ## Baseline
 
 Adopting `madr-lint` on a repo that already has violations? Snapshot them into
@@ -335,6 +348,11 @@ without it. Restore the permission, or pass `--no-baseline`:
 ```text
 Cannot read file ".madr-lint/baseline.json": permission denied (EACCES).
 ```
+
+A `.madr-lint` directory without search permission also exits `2` when it holds no
+baseline, because `madr-lint` cannot tell. If `--update-baseline` cannot write the
+baseline, it prints one line and exits `2`. A cache warning can come before that
+line when both are in the same directory.
 
 See the
 [Adopting on an existing repo](/guides/adopting-existing-repo/) guide for the full
