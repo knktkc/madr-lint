@@ -166,6 +166,77 @@ describe('CLI unreadable state (#266)', () => {
         expect(r.status).toBe(2);
       },
     );
+
+    it('--update-baseline with the cache on also warns about the cache', () => {
+      write(BASELINE, EMPTY_BASELINE);
+      const r = runWithModes({ '.madr-lint': 0o000 }, ['--update-baseline']);
+      expect.soft(r.stderr).toBe(
+        'Warning: the cache was not used: Cannot read ".madr-lint/cache/manifest.json": permission denied (EACCES).\n' +
+          'Cannot write file ".madr-lint/baseline.json": permission denied (EACCES).\n',
+      );
+      expect.soft(r.stdout).toBe('');
+      expect(r.status).toBe(2);
+    }, TIMEOUT);
+
+    it('stops for a locked .madr-lint that holds no baseline', () => {
+      mkdirSync(join(dir, '.madr-lint'));
+      const r = runWithModes({ '.madr-lint': 0o000 }, ['--no-cache']);
+      expect.soft(r.stderr).toBe(
+        'Cannot read ".madr-lint/baseline.json": permission denied (EACCES).\n',
+      );
+      expect(r.status).toBe(2);
+    }, TIMEOUT);
+  });
+
+  describe('.madr-lint is a file', () => {
+    const NOT_CREATED = 'Cannot create directory ".madr-lint": file already exists (EEXIST).\n';
+
+    beforeEach(() => write('.madr-lint', ''));
+
+    it('--update-baseline names the directory it cannot create', () => {
+      const r = run(['--update-baseline', '--no-cache']);
+      expect.soft(r.stderr).toBe(NOT_CREATED);
+      expect.soft(r.stdout).toBe('');
+      expect(r.status).toBe(2);
+    }, TIMEOUT);
+
+    it('--update-baseline with the cache on also warns about the cache', () => {
+      const r = run(['--update-baseline']);
+      const lines = r.stderr.split(/(?<=\n)/);
+      expect.soft(lines).toHaveLength(2);
+      expect.soft(lines[0]).toMatch(/^Warning: the cache was not saved: /);
+      expect.soft(lines[1]).toBe(NOT_CREATED);
+      expect(r.status).toBe(2);
+    }, TIMEOUT);
+
+    it('--fix runs normally', () => {
+      const r = run(['--fix']);
+      expect.soft(r.stderr).toBe('');
+      expect.soft(r.stdout).toBe('✓ All clear.\nFixed 3 problems\n');
+      expect(r.status).toBe(0);
+    }, TIMEOUT);
+  });
+
+  describe('the "not saved" warning', () => {
+    it('is printed when .madr-lint/cache is a file', () => {
+      write(CACHE, '');
+      const r = run([]);
+      expect.soft(r.stderr).toMatch(/^Warning: the cache was not saved: [^\n]+\n$/);
+      expect.soft(r.stdout).toContain('3 errors');
+      expect(r.status).toBe(1);
+    }, TIMEOUT);
+
+    // Unescaped, the second line would be a GitHub Actions workflow command.
+    it.skipIf(process.platform === 'win32')('stays on one line for a path with a line break', () => {
+      write('f', '');
+      const config = { ...JSON.parse(CONFIG), cacheLocation: 'f\n::error::pwn/c' };
+      write('.madrlintrc.json', JSON.stringify(config));
+      write('f\n::error::pwn', '');
+      const r = run([]);
+      expect.soft(r.stderr).toMatch(/^Warning: the cache was not saved: [^\n]+\n$/);
+      expect.soft(r.stderr).toContain('f\\n::error::pwn');
+      expect(r.status).toBe(1);
+    }, TIMEOUT);
   });
 
   describe('a baseline that is not a permission problem', () => {
@@ -235,12 +306,10 @@ describe('CLI unreadable state (#266)', () => {
         { timeout: TIMEOUT },
         ({ args }) => {
           run([]);
-          const before = read(MANIFEST);
           const expected = run(['--no-cache', ...args]);
           const r = runWithModes({ [locked]: 0o000 }, args);
           expect.soft(r.stderr).toBe(line);
           expect.soft(r.stdout).toBe(expected.stdout);
-          expect.soft(read(MANIFEST)).toBe(before);
           expect(r.status).toBe(1);
         },
       );
@@ -272,6 +341,17 @@ describe('CLI unreadable state (#266)', () => {
         },
       );
     });
+
+    // The directory allows a write here. The edit gives the ADR a new hash, so a
+    // saved manifest would differ from the old one.
+    it('does not replace a manifest it cannot read', () => {
+      run([]);
+      const before = read(MANIFEST);
+      write(FILES[0], FIXED);
+      const r = runWithModes({ [MANIFEST]: 0o000 }, []);
+      expect.soft(r.stdout).toContain('2 errors');
+      expect(read(MANIFEST)).toBe(before);
+    }, TIMEOUT);
 
     it('keeps the warning on one line for a --cache-dir with a line break', () => {
       run(['--cache-dir', 'ca\nche']);
