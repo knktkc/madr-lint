@@ -30,6 +30,7 @@ import {
   UnreadablePathError,
 } from './core/discover.js';
 import {
+  describeRewriteFailure,
   describeUnreadable,
   describeWriteFailure,
   escapeControls,
@@ -470,14 +471,14 @@ const main = defineCommand({
           try {
             writeFileSync(f.absPath, f.fixed, 'utf8');
           } catch (err) {
-            const line = describeWriteFailure(err, f.absPath, cwd);
+            const line = describeRewriteFailure(err, f.absPath, cwd);
             if (line === null) throw err;
             console.error(line);
             writeFailed = true;
           }
         }
         // The diagnostics and the fix count describe the fixed contents of
-        // every file, so they are wrong once one was not written (#266).
+        // every file, so they are wrong once one write failed (#266).
         if (writeFailed) process.exit(2);
       }
       reportAndExit(

@@ -19,7 +19,7 @@ import {
 } from './fix.js';
 import { FrontmatterParseError } from './js-frontmatter.js';
 import { nullProtoMap } from './null-proto-map.js';
-import { describeUnreadable } from './path-problem.js';
+import { describeUnreadable, escapeControls } from './path-problem.js';
 import {
   buildProjectFile,
   parseErrorDiagnostic,
@@ -244,7 +244,9 @@ export function lintFiles(opts: LintOptions): LintResult {
       saveManifest(manifestPath(opts.cache.dir), manifest, opts.cwd);
     } catch (err) {
       console.warn(
-        `Warning: the cache was not saved: ${err instanceof Error ? err.message : String(err)}`,
+        escapeControls(
+          `Warning: the cache was not saved: ${err instanceof Error ? err.message : String(err)}`,
+        ),
       );
     }
   }
