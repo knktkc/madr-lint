@@ -2,6 +2,8 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { loadBaseline } from '../../src/core/baseline.js';
+import { loadManifest } from '../../src/core/cache.js';
 import { findAdrFiles, findAdrFilesWithinRoot } from '../../src/core/discover.js';
 import { lintAndFix, lintFiles } from '../../src/core/lint.js';
 import statusEnum from '../../src/rules/status-enum/index.js';
@@ -64,6 +66,33 @@ describe('unreadable paths (#257)', () => {
       expect((err as Error).message).toBe(
         `EACCES: permission denied, scandir '${locked}'`,
       );
+    });
+  });
+
+  // #266: the baseline and the cache manifest get the same typed error.
+  describe.for([
+    { name: 'loadBaseline', load: loadBaseline },
+    { name: 'loadManifest', load: loadManifest },
+  ])('$name', ({ load }) => {
+    it.skipIf(cannotChmod)('throws for a file it cannot read', () => {
+      const path = join(dir, 'state.json');
+      writeFileSync(path, '{}');
+      const err = withLocked(path, 0o644, () => thrownBy(() => load(path)));
+      expect(err).toMatchObject({ name: 'UnreadablePathError', path, kind: 'file', code: 'EACCES' });
+    });
+
+    it.skipIf(cannotChmod)('throws for a path it cannot look up', () => {
+      const parent = join(dir, 'state');
+      const path = join(parent, 'state.json');
+      mkdirSync(parent);
+      const err = withLocked(parent, 0o755, () => thrownBy(() => load(path, dir)));
+      expect(err).toMatchObject({ name: 'UnreadablePathError', path, kind: 'path', code: 'EACCES' });
+    });
+
+    // lstat can throw ENOTDIR here, despite throwIfNoEntry.
+    it('returns null below a file', () => {
+      writeFileSync(join(dir, 'state'), '');
+      expect(load(join(dir, 'state/state.json'), dir)).toBeNull();
     });
   });
 
