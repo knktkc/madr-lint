@@ -14,49 +14,66 @@ a CI job can apply the same text later.
 A branch is a sequence of groups. Each group is:
 
 1. one or more `test:` commits — the tests-only commits
-2. one or more `fix:` / `feat:` / `refactor:` / `perf:` commits
+2. one or more implementation commits: `fix:`, `feat:`, `refactor:` or `perf:`
 3. optional `docs:` / `chore:` commits (docs, changeset)
+
+`git log --oneline --reverse <base>..HEAD` shows the groups. For a group, `T` is
+its **last** `test:` commit and `G` is its last commit (the commit before the
+next group's first `test:`, or the branch tip). Check every group.
 
 A branch that changes no behavior (docs, CI, dependency bumps, skills) has no
 `test:` commit and this check does not apply.
 
-## The rule, for each tests-only commit `T`
+## The rule, for each group
 
 | # | Condition | How to observe |
 |---|---|---|
-| 1 | `T` changes nothing under `src/` | `git diff --name-only T^ T` lists only `tests/`, `benchmarks/` or fixtures |
-| 2 | The suite fails at `T` | `pnpm vitest run` exits non-zero |
-| 3 | Every failing file is one that `T` added or changed | compare the failing files with the list from 1 |
-| 4 | The failures are about the missing behavior | read them: an assertion on the new behavior, or `Cannot find module` for a module that the next `fix:`/`feat:` commit creates |
-| 5 | The suite passes at the last commit of the group | `pnpm vitest run` exits zero |
-| 6 | Later commits did not weaken `T`'s tests | `git diff T HEAD -- tests/` shows additions or corrections, not removed or loosened assertions |
+| 1 | No `test:` commit of the group changes anything under `src/` | `git diff --name-only <first test: commit>^ T` lists only `tests/`, `benchmarks/` or fixtures |
+| 2 | The suite fails at `T` | `pnpm vitest run` exits non-zero (read vitest's own exit status, not a pipeline's) |
+| 3 | Every failing file is one that the group's `test:` commits added or changed | compare the failing files with the list from 1 |
+| 4 | The failures are about the missing behavior | read the messages: an assertion on the new behavior, or `Cannot find module` for a module that an implementation commit of this group creates |
+| 5 | The suite passes at `G`, and the whole gate passes at the branch tip | `pnpm vitest run` exits zero at `G`; `pnpm lint && pnpm typecheck && pnpm test` at the tip |
+| 6 | Later commits did not weaken the group's tests | `git diff T G -- tests/` shows additions or corrections, not removed or loosened assertions |
 
 Not RED, even though the suite fails: a syntax error in the test file, an import
-of an existing module by the wrong path, a failure in a file `T` did not touch,
-or a test that fails for a reason the fix does not address.
+of an existing module by the wrong path, a failure in a file the group's tests
+did not touch, or a test that fails for a reason the implementation does not
+address.
 
-A test that must pass before and after (a regression pin for behavior that
-already works) is allowed in `T`; it does not count toward RED and the report
-should say which tests those are.
+Two things to state in the result rather than to fail on:
+
+- **A file that cannot load** (`Cannot find module`) reports no individual
+  tests, so none of its tests were seen failing one by one. Name the file and
+  say so; the count for the pull request is then "N tests failed, 1 file did not
+  load".
+- **Tests expected to pass before and after** — a pin for behavior that already
+  works, or an existing assertion that `T` moves or rewrites — do not count
+  toward RED. Say which they are.
 
 ## Procedure
 
 Run it where the branch is checked out (the implementer's worktree), with a
-clean working tree.
+clean working tree. `<base>` is `origin/main` after `git fetch origin`.
 
 ```bash
-git status --porcelain                         # must be empty
-git fetch origin && git log --oneline origin/main..HEAD
-git diff --name-only <T>^ <T>                  # condition 1
+git status --porcelain                              # must be empty
+git log --oneline --reverse <base>..HEAD            # find the groups, T and G
+git diff --name-only <first test: commit>^ <T>      # condition 1
+git diff --quiet <T> HEAD -- pnpm-lock.yaml || echo "lockfile differs"
 git checkout -q <T>
-pnpm install --frozen-lockfile                 # only if the lockfile differs from the branch tip
-pnpm vitest run 2>&1 | grep -E "Test Files|Tests |FAIL|×"      # conditions 2–4
+pnpm install --frozen-lockfile                      # only if the lockfile differs
+pnpm vitest run > <log> 2>&1; echo "exit=$?"        # condition 2: must not be 0
+grep -E "Test Files|Tests |FAIL" <log>              # condition 3: which files
+grep -nE "AssertionError|Cannot find module|Error:" <log>   # condition 4: read these, and the log around them
+git checkout -q <G> && pnpm vitest run > <log2> 2>&1; echo "exit=$?"   # condition 5, when G is not the tip
 git checkout -q <branch>
-pnpm lint && pnpm typecheck && pnpm test       # condition 5, on the branch tip
-git diff <T> HEAD -- tests/                    # condition 6
+pnpm lint && pnpm typecheck && pnpm test            # condition 5, branch tip
+git diff <T> <G> -- tests/                          # condition 6
 ```
 
-Record the counts (`Tests 5 failed | 983 passed`) for the pull request body.
+Write the logs outside the repository. Record the counts
+(`Tests 2 failed | 1528 passed`, plus any file that did not load) for the pull
+request body.
 
 ## When a condition fails
 

@@ -20,6 +20,10 @@ owner's decision.
 | The pull request is verified and its checks are green | Squash-merge? |
 | Anything touches a release, a tag, repository settings, or an unfixed security weakness | Always |
 
+Once the owner has decided, write the decisions on the issue as a comment
+before starting: the implementer and the reviewers read the issue, and it is the
+only place they can find what was chosen.
+
 ## 1. Assignment
 
 Start the implementer in its own git worktree. The assignment is its only
@@ -29,15 +33,27 @@ context, so it contains:
 - what is out of scope
 - files to read, and `CLAUDE.md`
 - setup: `git fetch origin && git switch -c <type>/<issue>-<slug> origin/main && pnpm install --frozen-lockfile`
-- the commit order: `test:` (tests only, failing) → `fix:`/`feat:` → `docs:`
-  (website docs EN and JA, `spec.md`, and a `.changeset/*.md` when behavior
-  changes; pre-1.0 bump rules are in `release-cut`)
+- the commit order: `test:` (tests and fixtures only, failing) → `fix:`/`feat:`
+  (everything under `src/`, plus `benchmarks/`) → `docs:` (website docs EN and
+  JA, and a `.changeset/*.md` when behavior changes; pre-1.0 bump rules are in
+  `release-cut`)
 - the gates: `pnpm lint && pnpm typecheck && pnpm test`, plus `pnpm redos` when a
   regex or schema changed
 - **no push, no rebase**, and a report with commit SHAs, the failing output of
   the tests-only commit, and final counts
 
 Follow-ups go to the same implementer, so it keeps its worktree and context.
+
+**A new rule.** `add-rule` describes the files a rule needs (spec, schema,
+fixtures, registry entry, preset severity, benchmark, docs) and how its tests
+are written; give it to the implementer as the reference for layout. Its
+interactive gates assume a person writes the implementation, and it creates the
+rule stub under `src/` before the tests fail. Here the order is the one above:
+the `test:` commit holds the test file and fixtures only, and fails with
+`Cannot find module` for the rule; the stub, `spec.md`, `schema.json`, registry
+and preset changes arrive with the `feat:` commit. A rule whose result depends
+on something other than the file's content (today's date, the environment) must
+say how it interacts with the content-hash cache before any code is written.
 
 ## 2. Verify
 
@@ -83,7 +99,7 @@ The body states the behavior before and after, the messages, what is unchanged,
 what the reviews compared. Update the body when follow-up commits change the
 behavior. Wait for checks; classify anything red with `ci-stall-triage`.
 
-## 6. After the owner merges
+## 6. Merge and clean up, once the owner has said yes
 
 `gh pr merge <N> --squash` only when `mergeStateStatus` is `CLEAN`. Then update
 main, confirm the worktree's branch tip equals the merged head
