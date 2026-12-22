@@ -60,8 +60,6 @@ describe.skipIf(process.platform === 'win32')('describeRewriteFailure (#266)', (
     'ELOOP',
     'ETXTBSY',
     'EBUSY',
-    'EMFILE',
-    'ENFILE',
   ] as const)('keeps the plain line when the open is refused with %s', (code) => {
     const err = systemError(code);
     const line = describeRewriteFailure(err, path, cwd);
@@ -81,6 +79,9 @@ describe.skipIf(process.platform === 'win32')('describeRewriteFailure (#266)', (
     ['EFBIG', 'write'],
     ['EIO', 'close'],
     ['ENOSPC', 'open'],
+    // On Windows, open can empty the file before it fails with these.
+    ['EMFILE', 'open'],
+    ['ENFILE', 'open'],
     // An open can be refused with these, but here the file was open already.
     ['EACCES', 'write'],
     ['EPERM', 'write'],
