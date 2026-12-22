@@ -143,6 +143,10 @@ regression check, Analyze) start within seconds.
 gh pr checks <N> --watch
 ```
 
+A macOS job that "fails" after about 15 minutes without running a step is a
+runner stall, not a test failure — classify and rerun it with the
+`ci-stall-triage` skill. The same applies to CI on `main` before Step 1.
+
 ### Step 7: Squash-merge
 
 ```bash
@@ -165,11 +169,22 @@ Publisher entry (`knktkc/madr-lint`, workflow `release.yml`) at
 ### Step 8: Verify
 
 ```bash
-npm view madr-lint version dist-tags.latest
+npm view madr-lint version dist-tags.latest --prefer-online
 npm view madr-lint@<ver> --json | jq '.dist.attestations'   # provenance: https://slsa.dev/provenance/v1
 gh release view v<ver>
-git fetch --tags && git log -1 --format='%h %s' v<ver>^{commit}
+git fetch --tags --force && git log -1 --format='%h %s' 'v<ver>^{commit}'
 ```
+
+`npm view` can keep answering the previous version for up to five minutes after
+"Successfully published" appears in the release log. Poll in the background
+rather than treating the old answer as a failed publish:
+
+```bash
+until [ "$(npm view madr-lint version --prefer-online)" = "<ver>" ]; do sleep 30; done
+```
+
+Quote every `^{…}` revision: zsh expands the braces otherwise ("Needed a single
+revision"). `--force` is needed because `v0` moves.
 
 ### Step 9: Move the GitHub Action major tag
 
@@ -177,10 +192,14 @@ README and the docs pin the action as `knktkc/madr-lint@v0`. The release
 creates `v<ver>` only, so move the floating tag by hand:
 
 ```bash
-git tag -f v0 <release commit>
+[ "$(git rev-parse 'v<ver>^{}')" = "$(git rev-parse origin/main)" ]   # the release commit is main's head
+git tag -f v0 'v<ver>^{}'
 git push -f origin refs/tags/v0
 git ls-remote --tags origin v0          # must show the release commit
 ```
+
+Then confirm CI on the release commit itself:
+`gh run list --workflow CI --branch main --limit 1`.
 
 (`v1` once 1.0 ships.)
 
@@ -212,6 +231,8 @@ cli v3 keeps versioned prerelease changesets under `.changeset/pre/` (not in
 
 ## Related
 
+- `ci-stall-triage` — a required check is red or pending and you must decide whether to rerun
+- `supervised-change` — the flow that produces the changeset-carrying PRs
 - `bootstrap-ci` — scaffolds the workflows that make this flow possible
 - `add-rule` — the typical source of changesets (a new rule is a `minor` bump pre-1.0)
 - `perf-regression-check` — invoked from Step 1 preflight
