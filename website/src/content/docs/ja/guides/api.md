@@ -253,7 +253,7 @@ contentByPath)` が修正の編集を対象ファイルの `path` ごとにグ�
 | `isProjectRule` | プロジェクトルールとファイル単位ルールを判別する型ガード |
 | `buildBaseline` | 診断結果を `Baseline`（path → rule → messageId → count）に集約 |
 | `applyBaseline` | 診断結果リストから `Baseline` を減算し `{ kept, hidden }` を返す |
-| `loadBaseline` | ベースラインファイルを読み込んでパース。存在しない・不正な場合は `null` |
+| `loadBaseline` | ベースラインファイルを読み込んでパース。存在しない・不正な場合は `null`。権限がなく読み込めない場合は例外を投げる |
 | `serializeBaseline` | `Baseline` を決定論的に JSON テキストへシリアライズ |
 | `writeBaseline` | `Baseline` をシリアライズしてディスクに書き込み、親ディレクトリも作成 |
 | `baselinePath` | 指定した cwd に対する `.madr-lint/baseline.json` の絶対パスを解決 |

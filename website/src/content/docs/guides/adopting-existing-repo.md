@@ -130,6 +130,10 @@ madr-lint --no-baseline
 - A baseline file that exists but cannot be parsed is ignored with a one-line
   `stderr` warning (run `--update-baseline` to regenerate it). A missing file
   stays silent.
+- A baseline that cannot be read for lack of permission stops the run with one
+  line on `stderr` and exit code `2`. Restore the permission first:
+  `--update-baseline` can replace the contents of an unreadable
+  `baseline.json`, but it keeps the file's permissions.
 - `--format json` reports how many diagnostics were absorbed via
   `summary.baselineHidden` (always present; `0` when no baseline is active).
   SARIF output is unaffected.
