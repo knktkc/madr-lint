@@ -2,7 +2,7 @@
 "madr-lint": patch
 ---
 
-Missing permissions on the baseline, the cache, or a file that `--fix` rewrites no longer end the run with a stack trace ([#266](https://github.com/knktkc/madr-lint/issues/266)). Each problem now gets one line on stderr that names the path relative to the working directory and the reason:
+Missing permissions on the baseline, the cache, or a file that `--fix` rewrites no longer end the run with a stack trace ([#266](https://github.com/knktkc/madr-lint/issues/266)). Each problem now gets one line on stderr. These lines are new, and name the path relative to the working directory and the reason:
 
 ```text
 Cannot read file ".madr-lint/baseline.json": permission denied (EACCES).
