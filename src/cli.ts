@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync, writeFileSync, type Stats } from 'node:fs';
+import { existsSync, readFileSync, statSync, type Stats } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { defineCommand, runMain } from 'citty';
 import { initCommand } from './commands/init.js';
@@ -30,7 +30,6 @@ import {
   UnreadablePathError,
 } from './core/discover.js';
 import {
-  describeRewriteFailure,
   describeUnreadable,
   describeWriteFailure,
   escapeControls,
@@ -43,6 +42,7 @@ import { lintAndFix, lintFiles, type CacheConfig } from './core/lint.js';
 import { reporters, type ReporterFormat } from './core/reporter.js';
 import { RuleOptionsError } from './core/runner.js';
 import type { AnyRule, Diagnostic } from './core/types.js';
+import { writeFixedFiles } from './core/write-fixes.js';
 import * as builtinRules from './rules/index.js';
 
 // A config module can throw anything, including a value whose message getter
@@ -465,21 +465,11 @@ const main = defineCommand({
           }
         }
       } else {
-        let writeFailed = false;
-        for (const f of fixResult.files) {
-          if (!f.changed) continue;
-          try {
-            writeFileSync(f.absPath, f.fixed, 'utf8');
-          } catch (err) {
-            const line = describeRewriteFailure(err, f.absPath, cwd);
-            if (line === null) throw err;
-            console.error(line);
-            writeFailed = true;
-          }
-        }
+        const failures = writeFixedFiles(fixResult.files, cwd);
+        for (const line of failures) console.error(line);
         // The diagnostics and the fix count describe the fixed contents of
         // every file, so they are wrong once one write failed (#266).
-        if (writeFailed) process.exit(2);
+        if (failures.length > 0) process.exit(2);
       }
       reportAndExit(
         fixResult.diagnostics,

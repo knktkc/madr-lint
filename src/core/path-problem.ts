@@ -70,7 +70,8 @@ export function describeWriteFailure(
 }
 
 // Reasons to refuse opening an existing file for writing. A refused open leaves
-// the file as it was.
+// the file as it was. EMFILE and ENFILE are left out: on Windows, open can empty
+// the file before it fails with them.
 const OPEN_REFUSED: ReadonlySet<string | undefined> = new Set([
   'EACCES',
   'EPERM',
@@ -81,8 +82,6 @@ const OPEN_REFUSED: ReadonlySet<string | undefined> = new Set([
   'ELOOP',
   'ETXTBSY',
   'EBUSY',
-  'EMFILE',
-  'ENFILE',
 ]);
 
 /**
