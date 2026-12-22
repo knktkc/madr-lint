@@ -8,9 +8,10 @@
 // This is the tsc-baseline-style count model; see ADR-0007 for the rationale
 // and the rejected line-based / content-hash alternatives.
 
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { nullProtoMap } from './null-proto-map.js';
-import { readStateFile, writeFileReplacingLinks } from './safe-fs.js';
+import { isRegularFile, readStateFile, writeFileReplacingLinks } from './safe-fs.js';
 import { INTERNAL_ERROR_RULE_NAME, type Diagnostic } from './types.js';
 
 /** Bumped only on a breaking change to the on-disk shape. */
@@ -86,27 +87,46 @@ export function serializeBaseline(baseline: Baseline): string {
 }
 
 /**
- * Read a baseline file. Returns null when absent or malformed: a missing or
- * corrupt baseline is treated as "no baseline" (a no-op). Throws
- * `UnreadablePathError` when it cannot be read for lack of permission, since
- * linting without it would give a different result (#266).
+ * Read a baseline file. Returns null when absent or unreadable/malformed —
+ * a missing or corrupt baseline is treated as "no baseline" (a no-op),
+ * never a hard error.
  */
 export function loadBaseline(
   path: string,
   root: string = dirname(path),
 ): Baseline | null {
-  const text = readStateFile(path, root);
-  if (text === null) return null;
+  // A link or FIFO is not a baseline this tool wrote, and reading a FIFO hangs.
+  if (!isRegularFile(path, root)) return null;
   try {
-    const data = JSON.parse(text) as Partial<Baseline>;
-    if (typeof data.entries !== 'object' || data.entries === null) return null;
-    return {
-      version: typeof data.version === 'number' ? data.version : BASELINE_VERSION,
-      entries: rebuildEntries(data.entries as Record<string, unknown>),
-    };
+    return parseBaseline(readFileSync(path, 'utf8'));
   } catch {
     return null;
   }
+}
+
+/**
+ * `loadBaseline` for the CLI, which must not lint without a baseline that is
+ * there: throws `UnreadablePathError` when the file cannot be read for lack of
+ * permission (#266). `loadBaseline` is a library export, so it stays as it was.
+ */
+export function readBaseline(path: string, root: string): Baseline | null {
+  const text = readStateFile(path, root);
+  if (text === null) return null;
+  try {
+    return parseBaseline(text);
+  } catch {
+    return null;
+  }
+}
+
+/** Returns null for a wrong shape. Throws when `text` is not JSON. */
+function parseBaseline(text: string): Baseline | null {
+  const data = JSON.parse(text) as Partial<Baseline>;
+  if (typeof data.entries !== 'object' || data.entries === null) return null;
+  return {
+    version: typeof data.version === 'number' ? data.version : BASELINE_VERSION,
+    entries: rebuildEntries(data.entries as Record<string, unknown>),
+  };
 }
 
 /**

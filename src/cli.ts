@@ -8,7 +8,7 @@ import {
   baselinePath,
   baselineWriteSummary,
   buildBaseline,
-  loadBaseline,
+  readBaseline,
   writeBaseline,
   type Baseline,
 } from './core/baseline.js';
@@ -328,7 +328,7 @@ const main = defineCommand({
     let baseline: Baseline | null = null;
     if (useBaseline) {
       try {
-        baseline = loadBaseline(baselineFile, cwd);
+        baseline = readBaseline(baselineFile, cwd);
       } catch (err) {
         exitIfUnreadable(err, cwd);
         throw err;
