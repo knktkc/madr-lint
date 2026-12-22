@@ -53,7 +53,14 @@ gh run rerun --job <job-id>          # the databaseId printed by the query above
 ```
 
 `gh run rerun <run-id> --failed` reruns **every** job that is not green,
-Failures included. Use it only when every non-green job in the run is a Stall.
+Failures included. Use it when every non-green job in the run is a Stall: it
+restarts all of them at once.
+
+GitHub accepts one rerun per run at a time. While the run is in progress, a
+second `--job` rerun is refused (`job <id> cannot be rerun`), so with a Failure
+and several Stalls in one run, rerun the stalled jobs one after another, waiting
+for the run to finish in between. Each rerun also gives every job of the run a
+new id.
 
 Limits, counted per job name and per head commit (a rerun gives the job a new
 id, so query the ids again before each rerun):
