@@ -80,6 +80,13 @@ export function asUnreadable(
   return reason === undefined ? err : new UnreadablePathError(path, kind, code, reason, err);
 }
 
+/** Whether a system call failed for lack of permission. */
+export function isPermissionError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const { code } = err as NodeJS.ErrnoException;
+  return code === 'EACCES' || code === 'EPERM';
+}
+
 /**
  * Whether a stat error means nothing is at the path. Older Node 22 releases
  * throw ENOTDIR from `statSync(…, { throwIfNoEntry: false })` for a path below
@@ -123,8 +130,7 @@ export function findAdrFiles(target: string): string[] {
     // Every other failure keeps meaning "not there", as existsSync() did:
     // ENOTDIR (which older Node 22 releases throw despite throwIfNoEntry),
     // ELOOP, a null byte.
-    const { code } = err as NodeJS.ErrnoException;
-    if (code === 'EACCES' || code === 'EPERM') throw asUnreadable(err, target, 'path');
+    if (isPermissionError(err)) throw asUnreadable(err, target, 'path');
     return [];
   }
   if (stat === undefined) return [];

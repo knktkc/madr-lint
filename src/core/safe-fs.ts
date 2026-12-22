@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import {
+  asUnreadable,
+  isMissingPathError,
+  isPermissionError,
+  type UnreadableKind,
+} from './discover.js';
 
 export class SymlinkedPathError extends Error {
   constructor(path: string) {
@@ -36,6 +42,25 @@ export function isRegularFile(path: string, root: string = dirname(path)): boole
 export function isRealDirectory(path: string, root: string): boolean {
   if (findLinkedParent(path, root)) return false;
   return lstatSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
+}
+
+/**
+ * The text of a file this tool wrote earlier, or null when there is none to use:
+ * nothing at `path`, or not a regular file. A link or FIFO is not a file this
+ * tool wrote, and reading a FIFO hangs. Throws `UnreadablePathError` when a
+ * permission is missing, since a file may well be there (#266).
+ */
+export function readStateFile(path: string, root: string): string | null {
+  let kind: UnreadableKind = 'path';
+  try {
+    if (!isRegularFile(path, root)) return null;
+    kind = 'file';
+    return readFileSync(path, 'utf8');
+  } catch (err) {
+    if (isPermissionError(err)) throw asUnreadable(err, path, kind);
+    if (kind === 'file' || isMissingPathError(err)) return null;
+    throw err;
+  }
 }
 
 /**

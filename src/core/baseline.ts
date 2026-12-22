@@ -11,7 +11,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { nullProtoMap } from './null-proto-map.js';
-import { isRegularFile, writeFileReplacingLinks } from './safe-fs.js';
+import { isRegularFile, readStateFile, writeFileReplacingLinks } from './safe-fs.js';
 import { INTERNAL_ERROR_RULE_NAME, type Diagnostic } from './types.js';
 
 /** Bumped only on a breaking change to the on-disk shape. */
@@ -98,15 +98,35 @@ export function loadBaseline(
   // A link or FIFO is not a baseline this tool wrote, and reading a FIFO hangs.
   if (!isRegularFile(path, root)) return null;
   try {
-    const data = JSON.parse(readFileSync(path, 'utf8')) as Partial<Baseline>;
-    if (typeof data.entries !== 'object' || data.entries === null) return null;
-    return {
-      version: typeof data.version === 'number' ? data.version : BASELINE_VERSION,
-      entries: rebuildEntries(data.entries as Record<string, unknown>),
-    };
+    return parseBaseline(readFileSync(path, 'utf8'));
   } catch {
     return null;
   }
+}
+
+/**
+ * `loadBaseline` for the CLI, which must not lint without a baseline that is
+ * there: throws `UnreadablePathError` when the file cannot be read for lack of
+ * permission (#266). `loadBaseline` is a library export, so it stays as it was.
+ */
+export function readBaseline(path: string, root: string): Baseline | null {
+  const text = readStateFile(path, root);
+  if (text === null) return null;
+  try {
+    return parseBaseline(text);
+  } catch {
+    return null;
+  }
+}
+
+/** Returns null for a wrong shape. Throws when `text` is not JSON. */
+function parseBaseline(text: string): Baseline | null {
+  const data = JSON.parse(text) as Partial<Baseline>;
+  if (typeof data.entries !== 'object' || data.entries === null) return null;
+  return {
+    version: typeof data.version === 'number' ? data.version : BASELINE_VERSION,
+    entries: rebuildEntries(data.entries as Record<string, unknown>),
+  };
 }
 
 /**

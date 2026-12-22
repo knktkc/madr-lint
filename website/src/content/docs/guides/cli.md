@@ -69,7 +69,8 @@ madr-lint --quiet --max-warnings 0
 Warnings absorbed by the [baseline](/guides/adopting-existing-repo/) do **not**
 count toward `--max-warnings` — the baseline is subtracted before the threshold
 is checked, so inherited debt never fails CI. Only fresh warnings count.
-`--update-baseline` always exits 0, regardless of `--quiet` or `--max-warnings`.
+`--update-baseline` exits 0 once the file is written, regardless of `--quiet` or
+`--max-warnings`.
 
 ## `madr-lint init`
 
@@ -144,8 +145,29 @@ madr-lint --fix-dry-run
 content and reports the **remaining** problems — the exit code reflects what is
 left, so `--fix` in CI still fails on anything a fix could not resolve.
 `--fix-dry-run` applies the same fixes in memory and shows a per-file unified
-diff, writing nothing; its exit code is what `--fix` would have produced. If both
-flags are given, `--fix-dry-run` wins (nothing is written).
+diff, writing nothing; its exit code is what `--fix` would have produced if every
+file can be written. If both flags are given, `--fix-dry-run` wins (nothing is
+written).
+
+If `--fix` cannot write a file, for example because it is read-only, it still
+writes the others. It prints one line on stderr for each file it could not write
+and exits `2`. Stdout stays empty in every format, because the remaining problems
+were computed as if every fix had been written.
+
+If the line ends with the reason, the file was not changed. Correct the cause and
+run `--fix` again:
+
+```text
+Cannot write file "docs/adr/0002-b.md": permission denied (EACCES).
+```
+
+If the write failed after the file was opened, for example because the disk is
+full, the file may be empty or cut short. The line then says so. Restore the file
+before you run `--fix` again:
+
+```text
+Cannot write file "docs/adr/0002-b.md": no space left on device (ENOSPC). The file may be incomplete; restore it from version control.
+```
 
 Where the dry-run diff goes depends on `--format`, so machine-readable stdout is
 never polluted: `text` prints it to stdout (below); `json` embeds it in the
@@ -273,7 +295,7 @@ A path outside the working directory that contains no link, such as
 |---|---|
 | `0` | No errors; warning count within `--max-warnings` limit (if set) |
 | `1` | One or more `error`-severity diagnostics, or warning count exceeds `--max-warnings`. With `--fix` / `--fix-dry-run`, this reflects the problems that **remain** after fixing |
-| `2` | Usage or configuration error (invalid `--max-warnings` value, missing `--config` file, a config file that cannot be loaded (invalid JSON, or a module that has a syntax error or throws), invalid rule options, an unknown top-level key, rule name, `extends` entry, or `madrVersion` in the config, an invalid `adrDir`, `ignorePatterns`, `cache`, `cacheLocation`, or rule severity in the config, a config that is not an object, a configured `core/` rule ID, unknown `--format`, `--update-baseline` combined with `--fix`, existing config on `madr-lint init` without `--force`, a path that a symbolic link takes outside the working directory, an ADR directory, subdirectory, or file that cannot be read (for example, permission denied), a path below a directory without search permission, `--update-baseline` with a linked `.madr-lint`) |
+| `2` | Usage or configuration error (invalid `--max-warnings` value, missing `--config` file, a config file that cannot be loaded (invalid JSON, or a module that has a syntax error or throws), invalid rule options, an unknown top-level key, rule name, `extends` entry, or `madrVersion` in the config, an invalid `adrDir`, `ignorePatterns`, `cache`, `cacheLocation`, or rule severity in the config, a config that is not an object, a configured `core/` rule ID, unknown `--format`, `--update-baseline` combined with `--fix`, existing config on `madr-lint init` without `--force`, a path that a symbolic link takes outside the working directory, an ADR directory, subdirectory, or file that cannot be read (for example, permission denied), a path below a directory without search permission, a baseline that cannot be read for lack of permission, a file that `--fix` cannot write, a baseline that `--update-baseline` cannot write, `--update-baseline` with a linked `.madr-lint`) |
 
 ## Caching
 
@@ -288,6 +310,17 @@ madr-lint --no-cache
 # use a custom cache directory
 madr-lint --cache-dir .cache/madr-lint
 ```
+
+If the cache cannot be read for lack of permission, `madr-lint` prints one warning
+on stderr and lints without it. The cache is not updated in that run. The results
+and the exit code are the same as with `--no-cache`:
+
+```text
+Warning: the cache was not used: Cannot read file ".madr-lint/cache/manifest.json": permission denied (EACCES).
+```
+
+If the cache cannot be saved, for example because `.madr-lint/cache` is a
+file, the warning starts with `Warning: the cache was not saved:` instead.
 
 ## Baseline
 
@@ -306,6 +339,21 @@ madr-lint --no-baseline
 ```
 
 Subtraction runs after the cache and after inline suppression, and never touches
-the cache — so editing or deleting the baseline takes effect immediately. See the
+the cache — so editing or deleting the baseline takes effect immediately.
+
+If the baseline to subtract cannot be read for lack of permission, `madr-lint` prints one line
+on stderr and exits `2` without linting, because the result would be different
+without it. Restore the permission, or pass `--no-baseline`:
+
+```text
+Cannot read file ".madr-lint/baseline.json": permission denied (EACCES).
+```
+
+A `.madr-lint` directory without search permission also exits `2` when it holds no
+baseline, because `madr-lint` cannot tell. If `--update-baseline` cannot write the
+baseline, it prints one line and exits `2`. A cache warning can come before that
+line when both are in the same directory.
+
+See the
 [Adopting on an existing repo](/guides/adopting-existing-repo/) guide for the full
 workflow.

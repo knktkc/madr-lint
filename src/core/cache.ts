@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { nullProtoMap } from './null-proto-map.js';
-import { isRegularFile, writeFileReplacingLinks } from './safe-fs.js';
+import { readStateFile, writeFileReplacingLinks } from './safe-fs.js';
 import type { Diagnostic } from './types.js';
 
 /**
@@ -77,14 +76,18 @@ export function manifestPath(cacheDir: string): string {
   return join(cacheDir, 'manifest.json');
 }
 
+/**
+ * Returns null when there is no usable manifest. Throws `UnreadablePathError`
+ * when it cannot be read for lack of permission (#266).
+ */
 export function loadManifest(
   path: string,
   root: string = dirname(path),
 ): CacheManifest | null {
-  // A link or FIFO is not a manifest this tool wrote, and reading a FIFO hangs.
-  if (!isRegularFile(path, root)) return null;
+  const text = readStateFile(path, root);
+  if (text === null) return null;
   try {
-    const data = JSON.parse(readFileSync(path, 'utf8')) as Partial<CacheManifest>;
+    const data = JSON.parse(text) as Partial<CacheManifest>;
     if (
       // Single invalidation point for schema drift: an unknown (or absent)
       // schema version nulls here, so every consumer sees a cold cache — no

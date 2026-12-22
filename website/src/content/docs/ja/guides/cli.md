@@ -61,7 +61,7 @@ madr-lint: 3 warning(s) found, exceeds --max-warnings 0
 madr-lint --quiet --max-warnings 0
 ```
 
-[ベースライン](/ja/guides/adopting-existing-repo/)に吸収された警告は `--max-warnings` に**カウントされません**。ベースラインはしきい値チェックの前に減算されるため、引き継いだ負債が CI を失敗させることはなく、新規の警告のみがカウントされます。`--update-baseline` は `--quiet` や `--max-warnings` に関係なく常に終了コード 0 で終了します。
+[ベースライン](/ja/guides/adopting-existing-repo/)に吸収された警告は `--max-warnings` に**カウントされません**。ベースラインはしきい値チェックの前に減算されるため、引き継いだ負債が CI を失敗させることはなく、新規の警告のみがカウントされます。`--update-baseline` は、ファイルを書き込めれば `--quiet` や `--max-warnings` に関係なく終了コード 0 で終了します。
 
 ## `madr-lint init`
 
@@ -139,8 +139,28 @@ madr-lint --fix-dry-run
 **残った**問題を報告します。終了コードは残った内容を反映するため、CI での `--fix` は
 修正しきれなかったものがあれば依然として失敗します。`--fix-dry-run` は同じ修正を
 メモリ上で適用し、ファイルごとの統合 diff を表示するだけで、何も書き込みません。
-その終了コードは `--fix` が返したであろう値と同じです。両方のフラグを指定した場合は
-`--fix-dry-run` が優先されます（何も書き込まれません）。
+その終了コードは、すべてのファイルに書き込める場合に `--fix` が返す値と同じです。
+両方のフラグを指定した場合は `--fix-dry-run` が優先されます（何も書き込まれません）。
+
+読み取り専用などの理由で `--fix` が書き込めないファイルがあっても、ほかのファイルには
+書き込みます。書き込めなかったファイルごとに標準エラー出力へ 1 行を出し、終了コード `2` で
+終了します。残った問題はすべての修正を書き込んだ前提で計算しているため、どの形式でも
+標準出力には何も出しません。
+
+行が理由で終わっている場合、そのファイルは変更されていません。原因を取り除いてから、
+もう一度 `--fix` を実行してください。
+
+```text
+Cannot write file "docs/adr/0002-b.md": permission denied (EACCES).
+```
+
+ディスクの空き容量不足などで、ファイルを開いた後に書き込みが失敗した場合は、ファイルが
+空になったり途中で切れたりしている可能性があります。その場合は行の最後にその旨を出します。
+ファイルを元に戻してから、もう一度 `--fix` を実行してください。
+
+```text
+Cannot write file "docs/adr/0002-b.md": no space left on device (ENOSPC). The file may be incomplete; restore it from version control.
+```
 
 ドライラン diff の出力先は `--format` によって決まり、機械可読な標準出力が汚れる
 ことはありません。`text` は標準出力に表示（下記）、`json` はペイロードのトップレベル
@@ -264,7 +284,7 @@ madr-lint は、作業ディレクトリの外へ向かうシンボリックリ�
 |---|---|
 | `0` | エラーなし。`--max-warnings` を設定している場合は警告数が上限以内 |
 | `1` | 1 件以上の `error` 重大度の診断、または警告数が `--max-warnings` を超過。`--fix` / `--fix-dry-run` の場合は、修正後に**残った**問題を反映 |
-| `2` | 使用法または設定エラー（`--max-warnings` の値が不正、`--config` ファイルが存在しない、読み込めない設定ファイル（不正な JSON、構文エラーのあるモジュール、読み込み中に例外を投げるモジュール）、無効なルールオプション、設定内の未知のトップレベルキー・ルール名・`extends` の値・`madrVersion`、設定内の不正な `adrDir`・`ignorePatterns`・`cache`・`cacheLocation`・ルールの重大度、オブジェクトではない設定、`core/` ルール ID の設定、未知の `--format`、`--update-baseline` と `--fix` の併用、`--force` なしの `madr-lint init` で既存の設定ファイルがある場合、シンボリックリンクで作業ディレクトリの外へ向かうパス、読み込めない ADR ディレクトリ・サブディレクトリ・ファイル（権限がない場合など）、検索権限のないディレクトリの下にあるパス、`.madr-lint` がリンクの状態での `--update-baseline`） |
+| `2` | 使用法または設定エラー（`--max-warnings` の値が不正、`--config` ファイルが存在しない、読み込めない設定ファイル（不正な JSON、構文エラーのあるモジュール、読み込み中に例外を投げるモジュール）、無効なルールオプション、設定内の未知のトップレベルキー・ルール名・`extends` の値・`madrVersion`、設定内の不正な `adrDir`・`ignorePatterns`・`cache`・`cacheLocation`・ルールの重大度、オブジェクトではない設定、`core/` ルール ID の設定、未知の `--format`、`--update-baseline` と `--fix` の併用、`--force` なしの `madr-lint init` で既存の設定ファイルがある場合、シンボリックリンクで作業ディレクトリの外へ向かうパス、読み込めない ADR ディレクトリ・サブディレクトリ・ファイル（権限がない場合など）、検索権限のないディレクトリの下にあるパス、権限がなく読み込めないベースライン、`--fix` が書き込めないファイル、`--update-baseline` が書き込めないベースライン、`.madr-lint` がリンクの状態での `--update-baseline`） |
 
 ## キャッシュ
 
@@ -278,6 +298,17 @@ madr-lint --no-cache
 # use a custom cache directory
 madr-lint --cache-dir .cache/madr-lint
 ```
+
+権限がなくキャッシュを読み込めない場合は、標準エラー出力に警告を 1 行出し、キャッシュを
+使わずに lint します。その実行ではキャッシュを更新しません。結果と終了コードは
+`--no-cache` を付けた場合と同じです。
+
+```text
+Warning: the cache was not used: Cannot read file ".madr-lint/cache/manifest.json": permission denied (EACCES).
+```
+
+`.madr-lint/cache` がファイルになっている場合など、キャッシュの保存だけができないときは、
+警告が `Warning: the cache was not saved:` で始まります。
 
 ## ベースライン
 
@@ -297,5 +328,20 @@ madr-lint --no-baseline
 ```
 
 差し引きはキャッシュの後、インライン抑制の後に実行され、キャッシュには一切触れません。
-そのためベースラインの編集や削除は即座に反映されます。詳しいワークフローは
+そのためベースラインの編集や削除は即座に反映されます。
+
+権限がなく、差し引くベースラインを読み込めない場合は、標準エラー出力に 1 行を出し、lint せずに
+終了コード `2` で終了します。ベースラインなしでは結果が変わるためです。権限を戻すか、
+`--no-baseline` を指定してください。
+
+```text
+Cannot read file ".madr-lint/baseline.json": permission denied (EACCES).
+```
+
+検索権限のない `.madr-lint` ディレクトリは、中にベースラインがなくても終了コード `2` に
+なります。`madr-lint` からは有無を確認できないためです。`--update-baseline` がベースラインを
+書き込めない場合は、1 行を出して終了コード `2` で終了します。キャッシュも同じディレクトリに
+あるときは、その行の前にキャッシュの警告が出ることがあります。
+
+詳しいワークフローは
 [既存リポジトリへの導入](/ja/guides/adopting-existing-repo/)ガイドを参照してください。

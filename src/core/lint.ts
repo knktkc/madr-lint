@@ -10,7 +10,7 @@ import {
   type CacheEntry,
   type CacheManifest,
 } from './cache.js';
-import { readAdrFile } from './discover.js';
+import { readAdrFile, UnreadablePathError } from './discover.js';
 import {
   applyEditsCounted,
   collectProjectFixes,
@@ -19,6 +19,7 @@ import {
 } from './fix.js';
 import { FrontmatterParseError } from './js-frontmatter.js';
 import { nullProtoMap } from './null-proto-map.js';
+import { describeUnreadable, escapeControls } from './path-problem.js';
 import {
   buildProjectFile,
   parseErrorDiagnostic,
@@ -142,14 +143,26 @@ export function lintFiles(opts: LintOptions): LintResult {
   let filesFromCache = 0;
   if (opts.cache) {
     const path = manifestPath(opts.cache.dir);
-    const loaded = loadManifest(path, opts.cwd);
+    let loaded: CacheManifest | null = null;
+    let readable = true;
+    try {
+      loaded = loadManifest(path, opts.cwd);
+    } catch (err) {
+      if (!(err instanceof UnreadablePathError)) throw err;
+      // `manifest` stays null, so nothing is saved either and one cause gives
+      // one warning (#266).
+      readable = false;
+      console.warn(
+        `Warning: the cache was not used: ${describeUnreadable(err, opts.cwd)}`,
+      );
+    }
     if (
       loaded &&
       loaded.version === opts.cache.pkgVersion &&
       loaded.configHash === opts.cache.configHash
     ) {
       manifest = loaded;
-    } else {
+    } else if (readable) {
       manifest = {
         schemaVersion: CACHE_SCHEMA_VERSION,
         version: opts.cache.pkgVersion,
@@ -231,7 +244,9 @@ export function lintFiles(opts: LintOptions): LintResult {
       saveManifest(manifestPath(opts.cache.dir), manifest, opts.cwd);
     } catch (err) {
       console.warn(
-        `Warning: the cache was not saved: ${err instanceof Error ? err.message : String(err)}`,
+        escapeControls(
+          `Warning: the cache was not saved: ${err instanceof Error ? err.message : String(err)}`,
+        ),
       );
     }
   }
