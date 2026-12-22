@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, statSync, writeFileSync, type Stats } from 'node:fs';
-import { relative, resolve, sep } from 'node:path';
+import { relative, resolve } from 'node:path';
 import { defineCommand, runMain } from 'citty';
 import { initCommand } from './commands/init.js';
 import {
@@ -10,6 +10,7 @@ import {
   buildBaseline,
   loadBaseline,
   writeBaseline,
+  type Baseline,
 } from './core/baseline.js';
 import { computeConfigHash } from './core/cache.js';
 import {
@@ -28,6 +29,12 @@ import {
   PathOutsideRootError,
   UnreadablePathError,
 } from './core/discover.js';
+import {
+  describeUnreadable,
+  describeWriteFailure,
+  escapeControls,
+  toPosix,
+} from './core/path-problem.js';
 import { SymlinkedPathError } from './core/safe-fs.js';
 import { unifiedDiff } from './core/fix.js';
 import { shouldIgnore } from './core/ignore.js';
@@ -36,11 +43,6 @@ import { reporters, type ReporterFormat } from './core/reporter.js';
 import { RuleOptionsError } from './core/runner.js';
 import type { AnyRule, Diagnostic } from './core/types.js';
 import * as builtinRules from './rules/index.js';
-
-function toPosix(p: string): string {
-  if (sep === '/') return p;
-  return p.split(sep).join('/');
-}
 
 // A config module can throw anything, including a value whose message getter
 // or string conversion throws. The handler that reports it must not throw.
@@ -83,28 +85,6 @@ function adrDirProblem(cwd: string, adrDir: string): string | null {
 // Same cap as the config error messages (MAX_SHOWN_LENGTH in core/config.ts).
 const MAX_SHOWN_LENGTH = 80;
 
-// C0 and C1 controls, DEL, and the Unicode line and paragraph separators. Any
-// of them in a printed path could start a new line, and a line that starts
-// with "::" is a GitHub Actions workflow command.
-// oxlint-disable-next-line no-control-regex -- matching controls is the point
-const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
-const SHORT_ESCAPES: Readonly<Record<string, string>> = {
-  '\b': '\\b',
-  '\t': '\\t',
-  '\n': '\\n',
-  '\f': '\\f',
-  '\r': '\\r',
-};
-
-// Escapes the way JSON.stringify does, so a value without control characters
-// prints unchanged.
-function escapeControls(text: string): string {
-  return text.replace(
-    CONTROL_CHARACTERS,
-    (c) => SHORT_ESCAPES[c] ?? `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
-  );
-}
-
 // A config value quoted for a one-line message: cut to MAX_SHOWN_LENGTH, then
 // in JSON string form, with the controls JSON.stringify leaves alone escaped.
 function showValue(text: string): string {
@@ -119,15 +99,11 @@ function showValue(text: string): string {
   return escapeControls(JSON.stringify(cut));
 }
 
-// The walk or the lint could not open a path (#257). One line, exit 2, before
-// anything is written. Returns for any other error so the caller rethrows it.
+// The walk or the lint could not open a path (#257), or the baseline cannot be
+// read (#266). One line, exit 2, before anything is written. Returns for any other error so the caller rethrows it.
 function exitIfUnreadable(err: unknown, cwd: string): void {
   if (!isInstance(err, UnreadablePathError)) return;
-  const { path, kind, reason, code } = err as UnreadablePathError;
-  const shown = toPosix(relative(cwd, path)) || '.';
-  // `path`: the target could not be looked up, so its kind is unknown.
-  const what = kind === 'path' ? '' : `${kind} `;
-  console.error(escapeControls(`Cannot read ${what}"${shown}": ${reason} (${code}).`));
+  console.error(describeUnreadable(err as UnreadablePathError, cwd));
   process.exit(2);
 }
 
@@ -349,7 +325,15 @@ const main = defineCommand({
     const baselineFile = baselinePath(cwd);
     const updateBaseline = args['update-baseline'] === true;
     const useBaseline = !updateBaseline && args.baseline !== false;
-    const baseline = useBaseline ? loadBaseline(baselineFile, cwd) : null;
+    let baseline: Baseline | null = null;
+    if (useBaseline) {
+      try {
+        baseline = loadBaseline(baselineFile, cwd);
+      } catch (err) {
+        exitIfUnreadable(err, cwd);
+        throw err;
+      }
+    }
     // Absent → silent no-op. Present but unusable → warn: silently ignoring a
     // corrupt baseline would flip CI red with zero explanation.
     if (useBaseline && baseline === null && existsSync(baselineFile)) {
@@ -480,9 +464,21 @@ const main = defineCommand({
           }
         }
       } else {
+        let writeFailed = false;
         for (const f of fixResult.files) {
-          if (f.changed) writeFileSync(f.absPath, f.fixed, 'utf8');
+          if (!f.changed) continue;
+          try {
+            writeFileSync(f.absPath, f.fixed, 'utf8');
+          } catch (err) {
+            const line = describeWriteFailure(err, f.absPath, cwd);
+            if (line === null) throw err;
+            console.error(line);
+            writeFailed = true;
+          }
         }
+        // The diagnostics and the fix count describe the fixed contents of
+        // every file, so they are wrong once one was not written (#266).
+        if (writeFailed) process.exit(2);
       }
       reportAndExit(
         fixResult.diagnostics,
@@ -527,7 +523,10 @@ const main = defineCommand({
           console.error(err.message);
           process.exit(2);
         }
-        throw err;
+        const line = describeWriteFailure(err, baselineFile, cwd);
+        if (line === null) throw err;
+        console.error(line);
+        process.exit(2);
       }
       console.log(baselineWriteSummary(built));
       process.exit(0);

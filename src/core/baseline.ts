@@ -8,10 +8,9 @@
 // This is the tsc-baseline-style count model; see ADR-0007 for the rationale
 // and the rejected line-based / content-hash alternatives.
 
-import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { nullProtoMap } from './null-proto-map.js';
-import { isRegularFile, writeFileReplacingLinks } from './safe-fs.js';
+import { readStateFile, writeFileReplacingLinks } from './safe-fs.js';
 import { INTERNAL_ERROR_RULE_NAME, type Diagnostic } from './types.js';
 
 /** Bumped only on a breaking change to the on-disk shape. */
@@ -87,18 +86,19 @@ export function serializeBaseline(baseline: Baseline): string {
 }
 
 /**
- * Read a baseline file. Returns null when absent or unreadable/malformed —
- * a missing or corrupt baseline is treated as "no baseline" (a no-op),
- * never a hard error.
+ * Read a baseline file. Returns null when absent or malformed: a missing or
+ * corrupt baseline is treated as "no baseline" (a no-op). Throws
+ * `UnreadablePathError` when it cannot be read for lack of permission, since
+ * linting without it would give a different result (#266).
  */
 export function loadBaseline(
   path: string,
   root: string = dirname(path),
 ): Baseline | null {
-  // A link or FIFO is not a baseline this tool wrote, and reading a FIFO hangs.
-  if (!isRegularFile(path, root)) return null;
+  const text = readStateFile(path, root);
+  if (text === null) return null;
   try {
-    const data = JSON.parse(readFileSync(path, 'utf8')) as Partial<Baseline>;
+    const data = JSON.parse(text) as Partial<Baseline>;
     if (typeof data.entries !== 'object' || data.entries === null) return null;
     return {
       version: typeof data.version === 'number' ? data.version : BASELINE_VERSION,
