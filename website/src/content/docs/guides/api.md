@@ -268,7 +268,7 @@ bounds filtering.
 | `isProjectRule` | Type guard for project vs per-file rules |
 | `buildBaseline` | Aggregate diagnostics into a `Baseline` (path → rule → messageId → count) |
 | `applyBaseline` | Subtract a `Baseline` from a diagnostic list, returning `{ kept, hidden }` |
-| `loadBaseline` | Read and parse a baseline file, or `null` if absent/malformed. Throws if it cannot be read for lack of permission |
+| `loadBaseline` | Read and parse a baseline file, or `null` if absent/malformed |
 | `serializeBaseline` | Deterministically serialize a `Baseline` to JSON text |
 | `writeBaseline` | Serialize and write a `Baseline` to disk, creating parent dirs |
 | `baselinePath` | Resolve the absolute path to `.madr-lint/baseline.json` for a cwd |
