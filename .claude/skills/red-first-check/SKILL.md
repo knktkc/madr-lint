@@ -13,11 +13,14 @@ a CI job can apply the same text later.
 
 A branch is a sequence of groups. Each group is:
 
+0. for a new rule only: one `chore: scaffold …` commit with the logic-free stub
+   from `add-rule`, so that the tests can fail on their assertions
 1. one or more `test:` commits — the tests-only commits
 2. one or more implementation commits: `fix:`, `feat:`, `refactor:` or `perf:`
 3. optional `docs:` / `chore:` commits (docs, changeset)
 
-`git log --oneline --reverse <base>..HEAD` shows the groups. For a group, `T` is
+`git log --oneline --reverse <base>..HEAD` shows the groups. A group starts at
+its first `test:` commit (or at the scaffold commit before it). For a group, `T` is
 its **last** `test:` commit and `G` is its last commit (the commit before the
 next group's first `test:`, or the branch tip). Check every group.
 
@@ -33,6 +36,7 @@ A branch that changes no behavior (docs, CI, dependency bumps, skills) has no
 | 3 | Every failing file is one that the group's `test:` commits added or changed | compare the failing files with the list from 1 |
 | 4 | The failures are about the missing behavior | read the messages: an assertion on the new behavior, or `Cannot find module` for a module that an implementation commit of this group creates |
 | 5 | The suite passes at `G`, and the whole gate passes at the branch tip | `pnpm vitest run` exits zero at `G`; `pnpm lint && pnpm typecheck && pnpm test` at the tip |
+| 5a | A scaffold commit contains no logic | read `git show <scaffold>`: the rule reports nothing; with it, the new tests fail by assertion at `T`, not by `Cannot find module` |
 | 6 | Later commits did not weaken the group's tests | `git diff T G -- tests/` shows additions or corrections, not removed or loosened assertions |
 
 Not RED, even though the suite fails: a syntax error in the test file, an import
