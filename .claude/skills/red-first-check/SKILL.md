@@ -34,10 +34,10 @@ A branch that changes no behavior (docs, CI, dependency bumps, skills) has no
 | 1 | No `test:` commit of the group changes anything under `src/` | `git diff --name-only <first test: commit>^ T` lists only `tests/`, `benchmarks/` or fixtures |
 | 2 | The suite fails at `T` | `pnpm vitest run` exits non-zero (read vitest's own exit status, not a pipeline's) |
 | 3 | Every failing file is one that the group's `test:` commits added or changed | compare the failing files with the list from 1 |
-| 4 | The failures are about the missing behavior | read the messages: an assertion on the new behavior, or `Cannot find module` for a module that an implementation commit of this group creates |
+| 4 | The failures are about the missing behavior | read the messages: an assertion on the new behavior; `Cannot find module` or `… is not a function` for a module or export that an implementation commit of this group adds; or the raw error that the new behavior replaces |
 | 5 | The suite passes at `G`, and the whole gate passes at the branch tip | `pnpm vitest run` exits zero at `G`; `pnpm lint && pnpm typecheck && pnpm test` at the tip |
 | 5a | A scaffold commit contains no logic | read `git show <scaffold>`: the rule reports nothing; with it, the new tests fail by assertion at `T`, not by `Cannot find module` |
-| 6 | Later commits did not weaken the group's tests | `git diff T G -- tests/` shows additions or corrections, not removed or loosened assertions |
+| 6 | Later commits did not weaken the group's tests | `git diff T HEAD -- <the group's test files>`: every removed or loosened assertion is explained — replaced by another test, or the owner changed the decision. This includes edits made by a later group's `test:` commits |
 
 Not RED, even though the suite fails: a syntax error in the test file, an import
 of an existing module by the wrong path, a failure in a file the group's tests
@@ -51,8 +51,10 @@ Two things to state in the result rather than to fail on:
   say so; the count for the pull request is then "N tests failed, 1 file did not
   load".
 - **Tests expected to pass before and after** — a pin for behavior that already
-  works, or an existing assertion that `T` moves or rewrites — do not count
-  toward RED. Say which they are.
+  works, or an existing test that `T` moves or renames — do not count toward
+  RED. Say which they are. They are the tests in the group's files that pass at
+  `T`; `pnpm vitest run --reporter=json --outputFile=<file>` lists each test with
+  its status.
 
 ## Procedure
 
@@ -68,11 +70,12 @@ git checkout -q <T>
 pnpm install --frozen-lockfile                      # only if the lockfile differs
 pnpm vitest run > <log> 2>&1; echo "exit=$?"        # condition 2: must not be 0
 grep -E "Test Files|Tests |FAIL" <log>              # condition 3: which files
-grep -nE "AssertionError|Cannot find module|Error:" <log>   # condition 4: read these, and the log around them
+grep -nE "AssertionError|Cannot find module|Error:" <log>   # condition 4: read these, and the log around them (the log repeats each failure)
 git checkout -q <G> && pnpm vitest run > <log2> 2>&1; echo "exit=$?"   # condition 5, when G is not the tip
-git checkout -q <branch>
+git checkout -q <branch>                            # or the tip's SHA in a detached worktree
+pnpm install --frozen-lockfile                      # only if the lockfile differed
 pnpm lint && pnpm typecheck && pnpm test            # condition 5, branch tip
-git diff <T> <G> -- tests/                          # condition 6
+git diff <T> HEAD -- <the group's test files>       # condition 6
 ```
 
 Write the logs outside the repository. Record the counts

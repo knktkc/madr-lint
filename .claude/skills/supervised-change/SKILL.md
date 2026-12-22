@@ -48,14 +48,17 @@ Follow-ups go to the same implementer, so it keeps its worktree and context.
 files a rule needs (spec, schema, fixtures, registry entry, preset severity,
 benchmark, docs) and produces a logic-free stub against which the tests fail by
 assertion (its Step 10). Its hand-off to a person (Step 11) is replaced by this
-flow. The commits are:
+flow, and its templates are a starting point: adapt the asserted severity and
+the fixtures to the decided behavior. The commits are:
 
 1. `chore: scaffold madr/<rule>` — what `add-rule` generates outside `tests/`:
    the stub that reports nothing, `schema.json`, `spec.md`, the registry and
    preset entries, the benchmark and docs stubs
-2. `test:` — the test file and fixtures; every new test fails on its assertion
+2. `test:` — the test file and fixtures; every test of a violation fails on its
+   assertion, and tests of valid input pass (say which in the report)
 3. `feat:` — the implementation
-4. `docs:` — website docs EN and JA, and the changeset (`minor` pre-1.0)
+4. `docs:` — fills the docs stubs (EN and JA) and adds the changeset (`minor`
+   pre-1.0)
 
 A rule whose result depends on something other than the file's content (today's
 date, the environment) must say how it interacts with the content-hash cache
