@@ -87,6 +87,8 @@ request body.
 The `RED-first check` job runs `pnpm red-first` on every pull request. Locally,
 `pnpm red-first [--base origin/main] [--head HEAD]` does the same on a clean
 working tree; it checks commits out in place and restores the branch afterwards.
+It discards whatever the suite leaves in the working tree, so do not edit files
+there while it runs.
 
 - **Enforced** (the job fails): conditions 1, 2, 3 and 5, and a `fix:` or `feat:`
   commit that changes `src/` with no `test:` commit before it in its group. A
@@ -95,11 +97,13 @@ working tree; it checks commits out in place and restores the branch afterwards.
   (an unhandled error, a vitest that did not start) fails condition 3.
 - **Still read by a person or a reviewer**: conditions 4 and 6, for which the job
   summary lists the counts, up to 5 failure messages and the test files changed
-  after `T`. Also 5a, and lint and typecheck at the branch tip (condition 5),
-  which the `Test` jobs run.
+  after `T`. Also 5a, anything other than `tests/` and `benchmarks/` that a
+  `test:` commit changes, and lint and typecheck at the branch tip (condition 5):
+  the `Test` jobs run them on the pull request's merge commit, not on the tip.
 - **Advisory**: the job is not a required check. A red result is a reason to run
-  the procedure above, not a merge block. "Not applicable" means that the range
-  has no group: docs, dependency bumps, or a test-only cleanup.
+  the procedure above, not a merge block. "Not applicable" means only that no
+  group was found. The summary lists every commit that changes `src/` outside a
+  group (`chore:`, `refactor:`, a mistyped `Fix:`, no prefix): read those.
 
 ## When a condition fails
 
