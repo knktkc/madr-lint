@@ -19,6 +19,18 @@ gh run view <run-id> --json jobs \
 gh api repos/knktkc/madr-lint/actions/jobs/<job-id> -q '"\(.conclusion) runner=\(.runner_name) steps=\(.steps|length)"'
 ```
 
+A stalled job says why in its annotations:
+
+```bash
+gh api repos/knktkc/madr-lint/check-runs/<job-id>/annotations -q '.[]|"\(.annotation_level): \(.message)"'
+# failure: The job was not acquired by Runner of type hosted even after multiple attempts
+# notice: Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.
+```
+
+This is a capacity shortage on GitHub's side. It can last for a day or more
+while githubstatus.com still reports Actions as operational, so quote the
+annotation in the report rather than the status page.
+
 For main: `gh run list --workflow CI --branch main --limit 1 --json databaseId,headSha,status,conclusion`.
 
 `gh run view --job <id> --json steps` is not a valid query; use the forms above.
