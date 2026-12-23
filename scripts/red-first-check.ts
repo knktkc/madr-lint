@@ -11,6 +11,9 @@
 // Commits are checked out in place, so this file may vanish from disk while it
 // runs: import everything statically. It also runs on pull requests from forks:
 // pass git-derived text only as an argument-array element, never through a shell.
+//
+// What the suite leaves behind in the working tree is discarded, so do not edit
+// files in this checkout while the check runs.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
@@ -26,6 +29,7 @@ import {
   type Commit,
   type RangeResult,
   type Run,
+  type TreeChange,
 } from './lib/red-first.js';
 
 const log = (message: string): void => console.error(`[red-first] ${message}`);
@@ -62,35 +66,55 @@ function readCommits(from: string, to: string): Commit[] {
   return nulSeparated(git('log', '--reverse', '-z', '--format=%H %s', `${from}..${to}`)).map(
     (line) => {
       const sha = line.slice(0, line.indexOf(' '));
+      // -c: for a merge, the files that differ from every parent.
       const files = git(
-        'diff-tree', '-r', '--root', '--no-commit-id', '--name-only', '--no-renames', '-z', sha,
+        'diff-tree', '-c', '-r', '--root', '--no-commit-id', '--name-only', '--no-renames', '-z', sha,
       );
       return { sha, subject: line.slice(sha.length + 1), files: nulSeparated(files) };
     },
   );
 }
 
-/** Branch name, or the SHA when HEAD is detached. */
-function currentPosition(): string {
+/** `git` arguments that return to where HEAD is now: its branch, or the commit. */
+function wayBack(): string[] {
   try {
-    return git('symbolic-ref', '--quiet', '--short', 'HEAD').trim();
+    // Not --short: it prints `heads/x` when a tag is also named x.
+    const ref = git('symbolic-ref', '--quiet', 'HEAD').trim();
+    return ['switch', '-q', '--no-guess', ref.replace(/^refs\/heads\//, '')];
   } catch {
-    return resolveCommit('HEAD');
+    return ['checkout', '-q', '--detach', resolveCommit('HEAD')];
   }
 }
 
+/** Changed and untracked paths, whatever `status.showUntrackedFiles` says. */
+const changedPaths = (): string[] =>
+  nulSeparated(git('status', '--porcelain', '-z', '--no-renames', '--untracked-files=all')).map(
+    (entry) => entry.slice(3),
+  );
+
+/** Discard what a suite run changed. Safe: the run starts from a clean tree. */
+function discardChanges(): string[] {
+  const files = changedPaths();
+  if (files.length > 0) {
+    git('checkout', '-q', '-f', '--detach', resolveCommit('HEAD'));
+    git('clean', '-q', '-f', '-d');
+  }
+  return files;
+}
+
 function check(base: string, head: string): RangeResult {
-  const { groups, testOnly, orphans } = planRange(
+  const { groups, ...outside } = planRange(
     readCommits(git('merge-base', base, head).trim(), head),
   );
-  if (groups.length === 0) return { groups: [], testOnly, orphans };
+  const treeChanges: TreeChange[] = [];
+  if (groups.length === 0) return { ...outside, groups: [], treeChanges };
 
-  const original = currentPosition();
+  const original = wayBack();
   const reports = mkdtempSync(join(tmpdir(), 'red-first-'));
   let installed = resolveCommit('HEAD');
 
-  const checkout = (target: string): void => {
-    git('checkout', '-q', target, '--');
+  const moveTo = (...gitArguments: string[]): void => {
+    git(...gitArguments);
     const sha = resolveCommit('HEAD');
     if (git('diff', '--name-only', installed, sha, '--', 'pnpm-lock.yaml') === '') return;
     log(`pnpm-lock.yaml differs at ${sha.slice(0, 7)}: installing`);
@@ -101,9 +125,11 @@ function check(base: string, head: string): RangeResult {
   };
   const runSuite = (sha: string): Run => {
     log(`running the suite at ${sha.slice(0, 7)}`);
-    checkout(sha);
+    moveTo('checkout', '-q', '--detach', sha);
     const output = join(reports, `${sha}.json`);
     const exitCode = pnpm('exec', 'vitest', 'run', '--reporter=json', `--outputFile=${output}`);
+    const files = discardChanges();
+    if (files.length > 0) treeChanges.push({ sha, files });
     try {
       return { exitCode, report: parseReport(JSON.parse(readFileSync(output, 'utf8')), root) };
     } catch {
@@ -111,7 +137,9 @@ function check(base: string, head: string): RangeResult {
     }
   };
 
-  // With a listener, Ctrl-C ends the child but not this process, so `finally` runs.
+  // Ctrl-C signals the whole process group: the child ends, and with a listener
+  // this process goes on to `finally`. A signal sent to one process only is not
+  // covered: HEAD can then stay at the commit under test.
   const ignore = (): void => {};
   process.on('SIGINT', ignore).on('SIGTERM', ignore);
   try {
@@ -124,11 +152,12 @@ function check(base: string, head: string): RangeResult {
         ),
       }),
     );
-    return { groups: results, testOnly, orphans };
+    return { ...outside, groups: results, treeChanges };
   } finally {
     rmSync(reports, { recursive: true, force: true });
-    log(`restoring ${original}`);
-    checkout(original);
+    log(`restoring ${original.at(-1)}`);
+    discardChanges();
+    moveTo(...original);
     process.off('SIGINT', ignore).off('SIGTERM', ignore);
   }
 }
@@ -143,7 +172,7 @@ function main(): number {
   });
   // The real path, as vitest reports it; also makes the diff paths line up.
   root = git('rev-parse', '--show-toplevel').trim();
-  if (git('status', '--porcelain') !== '') {
+  if (changedPaths().length > 0) {
     throw new Error('the working tree has changes: commit them first');
   }
   const result = check(resolveCommit(values.base), resolveCommit(values.head));

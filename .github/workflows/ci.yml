@@ -100,6 +100,14 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm red-first --base "$BASE_SHA" --head HEAD
+      - name: Check the commit range
+        # The base branch, not base.sha: that can be older than a commit of main
+        # that was merged into this branch, which would then be judged too.
+        run: |
+          if ! grep -q '"red-first":' package.json; then
+            echo "RED-first: skipped, this branch predates the red-first script"
+            exit 0
+          fi
+          pnpm red-first --base "origin/$BASE_REF" --head HEAD
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.base_ref }}

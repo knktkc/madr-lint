@@ -5,7 +5,10 @@
 export interface Commit {
   sha: string;
   subject: string;
-  /** Paths the commit adds, changes or deletes (a rename counts as both). */
+  /**
+   * Paths the commit adds, changes or deletes (a rename counts as both). For a
+   * merge, only the paths that differ from every parent.
+   */
   files: string[];
 }
 
@@ -25,6 +28,8 @@ export interface RangePlan {
   testOnly: Commit[][];
   /** `fix:` / `feat:` commits under `src/` that belong to no group. */
   orphans: Commit[];
+  /** Every other commit that changes `src/` outside a group: a person reads it. */
+  unclassified: Commit[];
 }
 
 export interface FileReport {
@@ -53,13 +58,20 @@ export interface GroupResult {
   violations: Violation[];
   counts: { failed: number; pins: number; notLoaded: number; setupFailed: number };
   messages: string[];
+  /** What a `test:` commit changes outside `src/` that is not a test either. */
+  notTests: string[];
   changedSinceT: string[];
 }
 
-export interface RangeResult {
+/** Files that running the suite at `sha` left changed in the working tree. */
+export interface TreeChange {
+  sha: string;
+  files: string[];
+}
+
+export interface RangeResult extends Omit<RangePlan, 'groups'> {
   groups: GroupResult[];
-  testOnly: Commit[][];
-  orphans: Commit[];
+  treeChanges: TreeChange[];
 }
 
 export type Verdict = 'pass' | 'fail' | 'not applicable';
@@ -69,8 +81,10 @@ const NEEDS_TESTS = new Set(['fix', 'feat']);
 const TAIL = new Set(['docs', 'chore']);
 const MAX_MESSAGES = 5;
 const MAX_MESSAGE_LENGTH = 200;
+const MAX_TREE_PATHS = 5;
 
 const isUnderSrc = (path: string): boolean => path.startsWith('src/');
+const isTestPath = (path: string): boolean => /^(?:tests|benchmarks)\//.test(path);
 
 /** The conventional prefix (`fix` for `fix(core)!: …`), or null. */
 export function commitType(subject: string): string | null {
@@ -82,11 +96,11 @@ const isScaffold = (commit: Commit): boolean =>
 
 /** Split a range (oldest commit first) into groups and what is outside them. */
 export function planRange(commits: readonly Commit[]): RangePlan {
-  const plan: RangePlan = { groups: [], testOnly: [], orphans: [] };
+  const plan: RangePlan = { groups: [], testOnly: [], orphans: [], unclassified: [] };
+  const grouped = new Set<Commit>();
   let i = 0;
   while (i < commits.length) {
     if (commitType(commits[i]!.subject) !== 'test') {
-      collectOrphan(commits[i]!, plan);
       i++;
       continue;
     }
@@ -116,6 +130,7 @@ export function planRange(commits: readonly Commit[]): RangePlan {
     const nextIsTest = i < commits.length && commitType(commits[i]!.subject) === 'test';
     if (nextIsTest && isScaffold(rest.at(-1)!)) rest.pop();
 
+    for (const commit of [...testCommits, ...rest]) grouped.add(commit);
     const changed = new Set(testCommits.flatMap((c) => c.files));
     plan.groups.push({
       testCommits,
@@ -124,12 +139,12 @@ export function planRange(commits: readonly Commit[]): RangePlan {
       testFiles: [...changed].filter((f) => !isUnderSrc(f)),
     });
   }
+  for (const commit of commits) {
+    if (grouped.has(commit) || !commit.files.some(isUnderSrc)) continue;
+    const needsTests = NEEDS_TESTS.has(commitType(commit.subject) ?? '');
+    (needsTests ? plan.orphans : plan.unclassified).push(commit);
+  }
   return plan;
-}
-
-function collectOrphan(commit: Commit, plan: RangePlan): void {
-  const type = commitType(commit.subject) ?? '';
-  if (NEEDS_TESTS.has(type) && commit.files.some(isUnderSrc)) plan.orphans.push(commit);
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -219,6 +234,7 @@ export function evaluateGroup(
       setupFailed: failing.filter((f) => f.tests > 0 && f.testsFailed === 0).length,
     },
     messages: [...new Set(failing.flatMap((f) => f.messages))].slice(0, MAX_MESSAGES),
+    notTests: group.testFiles.filter((f) => !isTestPath(f)),
     changedSinceT: data.changedSinceT.filter((f) => own.has(f)),
   };
 }
@@ -260,7 +276,8 @@ function render(
     lines.push('', `${style.heading}${title}`, '', ...items.map((i) => `- ${i}`));
   };
 
-  result.groups.forEach(({ group, violations, counts, messages, changedSinceT }, i) => {
+  result.groups.forEach((groupResult, i) => {
+    const { group, violations, counts, messages, notTests, changedSinceT } = groupResult;
     const notes = [
       counts.notLoaded > 0 ? `, ${counts.notLoaded} file(s) did not load` : '',
       counts.setupFailed > 0 ? `, ${counts.setupFailed} file(s) failed outside a test` : '',
@@ -270,6 +287,7 @@ function render(
       `G: ${name(group.g)}`,
       ...violations.map((v) => `FAIL condition ${v.condition}: ${q(v.detail)}`),
       `at T: ${counts.failed} tests failed, ${counts.pins} passed in the group's test files (pins)${notes}`,
+      ...notTests.map((f) => `to read (condition 1), changed by a test: commit: ${q(f)}`),
       ...messages.map((m) => `to read (condition 4): ${q(m)}`),
       ...(changedSinceT.length > 0
         ? changedSinceT.map((f) => `to read (condition 6), changed after T: ${q(f)}`)
@@ -280,6 +298,23 @@ function render(
     section(
       'FAIL: no tests-first commit',
       result.orphans.map((c) => `${name(c)} changes src/ without a test: commit before it`),
+    );
+  }
+  if (result.unclassified.length > 0) {
+    section(
+      'To read: commits that change src/ outside a group',
+      result.unclassified.map(name),
+    );
+  }
+  if (result.treeChanges.length > 0) {
+    section(
+      'Note: the suite left changes behind, which were discarded',
+      result.treeChanges.map(({ sha, files }) => {
+        const shown = files.slice(0, MAX_TREE_PATHS).map(q).join(', ');
+        const more = files.length - MAX_TREE_PATHS;
+        const rest = more > 0 ? ` and ${more} more` : '';
+        return `the suite changed the working tree at ${sha.slice(0, 7)}: ${shown}${rest}`;
+      }),
     );
   }
   if (result.testOnly.length > 0) {
