@@ -6,8 +6,8 @@ description: Use when a madr-lint branch claims test-first work (a `test:` commi
 # red-first-check — confirm that the tests failed before the fix
 
 ADR-0003 requires Red-Green-Refactor. A report that says "RED: 5 failed" is a
-claim. This check turns it into an observation. It is written as a rule so that
-a CI job can apply the same text later.
+claim. This check turns it into an observation. A CI job applies the mechanical
+part of it (see "In CI").
 
 ## Commit shape
 
@@ -81,6 +81,25 @@ git diff <T> HEAD -- <the group's test files>       # condition 6
 Write the logs outside the repository. Record the counts
 (`Tests 2 failed | 1528 passed`, plus any file that did not load) for the pull
 request body.
+
+## In CI
+
+The `RED-first check` job runs `pnpm red-first` on every pull request. Locally,
+`pnpm red-first [--base origin/main] [--head HEAD]` does the same on a clean
+working tree; it checks commits out in place and restores the branch afterwards.
+
+- **Enforced** (the job fails): conditions 1, 2, 3 and 5, and a `fix:` or `feat:`
+  commit that changes `src/` with no `test:` commit before it in its group. A
+  group ends at its docs/chore tail, so a `fix:` after the tail needs its own
+  `test:` commit. A suite that exits non-zero at `T` without a failing test file
+  (an unhandled error, a vitest that did not start) fails condition 3.
+- **Still read by a person or a reviewer**: conditions 4 and 6, for which the job
+  summary lists the counts, up to 5 failure messages and the test files changed
+  after `T`. Also 5a, and lint and typecheck at the branch tip (condition 5),
+  which the `Test` jobs run.
+- **Advisory**: the job is not a required check. A red result is a reason to run
+  the procedure above, not a merge block. "Not applicable" means that the range
+  has no group: docs, dependency bumps, or a test-only cleanup.
 
 ## When a condition fails
 
