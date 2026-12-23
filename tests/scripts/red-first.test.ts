@@ -53,6 +53,13 @@ const GREEN = run(0, file('tests/a.test.ts', 'passed', [assertion('passed')]));
 const GROUP = onlyGroup(commits(['test: a', 'tests/a.test.ts'], ['fix: a', 'src/a.ts']));
 const evaluate = (atT: Run, atG: Run = GREEN, group = GROUP, changed: string[] = []): GroupResult =>
   evaluateGroup(group, { atT, atG, changedSinceT: changed });
+const none: RangeResult = {
+  groups: [],
+  testOnly: [],
+  orphans: [],
+  unclassified: [],
+  treeChanges: [],
+};
 const failedConditions = (result: GroupResult) => result.violations.map((v) => v.condition);
 
 describe('red-first/commitType', () => {
@@ -158,11 +165,64 @@ describe('red-first/planRange', () => {
     'Bump vite from 8.4.2 to 8.4.4',
     'Version Packages',
   ])('finds nothing to check in "%s" alone', (subject) => {
-    expect(planRange(commits([subject, 'src/a.ts', 'package.json']))).toEqual({
+    expect(planRange(commits([subject, 'package.json', 'pnpm-lock.yaml']))).toEqual({
       groups: [],
       testOnly: [],
       orphans: [],
+      unclassified: [],
     });
+  });
+
+  it.for([
+    'Fix: a',
+    'fix : a',
+    'fix:a',
+    'fixup! fix: a',
+    'chore: a',
+    'docs: a',
+    'build: a',
+    'refactor: a',
+    'perf(core): a',
+    'Tidy up',
+  ])('lists "%s" as a commit to read when it changes src/ outside a group', (subject) => {
+    const alone = planRange(commits([subject, 'src/a.ts']));
+    expect(alone).toMatchObject({ unclassified: [{ sha: 'c1' }] });
+    expect(alone.orphans).toEqual([]);
+  });
+
+  it.for(['Fix: a', 'fix:a', 'chore: a', 'Tidy up'])(
+    'lists "%s" after a test: commit too, since it makes no group',
+    (subject) => {
+      const plan = planRange(commits(['test: a', 'tests/a.test.ts'], [subject, 'src/a.ts']));
+      expect(plan.groups).toEqual([]);
+      expect(plan).toMatchObject({ unclassified: [{ sha: 'c2' }] });
+    },
+  );
+
+  it('lists a test-only commit and a scaffold commit under src/, but no group member or orphan', () => {
+    const plan = planRange(
+      commits(
+        ['fix: orphan', 'src/o.ts'],
+        ['test: only', 'src/t.ts'],
+        ['docs: a', 'README.md'],
+        ['test: a', 'tests/a.test.ts'],
+        ['refactor: a', 'src/a.ts'],
+        ['chore: a', 'src/a.ts'],
+        ['chore: scaffold madr/b', 'src/rules/b/index.ts'],
+        ['test: b', 'tests/b.test.ts'],
+        ['feat: b', 'src/rules/b/index.ts'],
+      ),
+    );
+    expect(plan.orphans.map((c) => c.sha)).toEqual(['c1']);
+    expect(plan).toMatchObject({ unclassified: [{ sha: 'c2' }, { sha: 'c7' }] });
+  });
+
+  it('judges a merge commit by the files that the merge itself changed', () => {
+    const plan = planRange(
+      commits(["Merge branch 'main' into feat/a"], ['fix: sneaky merge', 'src/a.ts']),
+    );
+    expect(plan.orphans.map((c) => c.sha)).toEqual(['c2']);
+    expect(plan.unclassified).toEqual([]);
   });
 });
 
@@ -198,6 +258,29 @@ describe('red-first/evaluateGroup', () => {
     const result = evaluate(RED, GREEN, group);
     expect(failedConditions(result)).toEqual([1]);
     expect(result.violations[0]!.detail).toContain('src/a.ts');
+  });
+
+  it('lists what a test: commit changes outside src/, tests/ and benchmarks/, without failing', () => {
+    const group = onlyGroup(
+      commits(
+        [
+          'test: a',
+          'tests/a.test.ts',
+          'tests/fixtures/a.md',
+          'benchmarks/a/bench.ts',
+          'scripts/impl.ts',
+          'package.json',
+          'vitest.config.ts',
+        ],
+        ['fix: a', 'src/a.ts'],
+      ),
+    );
+    const result = evaluate(RED, GREEN, group);
+    expect(result.violations).toEqual([]);
+    expect(result.notTests).toEqual(['scripts/impl.ts', 'package.json', 'vitest.config.ts']);
+    expect(renderText({ ...none, groups: [result] })).toContain(
+      'to read (condition 1), changed by a test: commit: scripts/impl.ts',
+    );
   });
 
   it('condition 2: fails when the suite passes at T', () => {
@@ -264,7 +347,6 @@ describe('red-first/evaluateGroup', () => {
 });
 
 describe('red-first/verdict and summary', () => {
-  const none: RangeResult = { groups: [], testOnly: [], orphans: [] };
   const firstLine = (result: RangeResult) => renderText(result).split('\n')[0];
 
   it('is "not applicable" without a group', () => {
@@ -283,6 +365,22 @@ describe('red-first/verdict and summary', () => {
     const result = { ...none, orphans: commits(['fix: a', 'src/a.ts']) };
     expect(firstLine(result)).toBe('RED-first: fail');
     expect(renderText(result)).toContain('no tests-first commit');
+  });
+
+  it('lists commits to read without changing the verdict', () => {
+    const result = { ...none, unclassified: commits(['Fix: a', 'src/a.ts']) };
+    expect(firstLine(result)).toBe('RED-first: not applicable');
+    expect(renderText(result)).toContain('To read: commits that change src/ outside a group');
+    expect(renderText(result)).toContain('- c1 Fix: a');
+  });
+
+  it('notes a suite that changed the working tree, with at most 5 paths', () => {
+    const sha = '0123456789abcdef';
+    const few = { ...none, treeChanges: [{ sha, files: ['a.ts', 'b`.ts'] }] };
+    expect(renderText(few)).toContain('- the suite changed the working tree at 0123456: a.ts, b`.ts\n');
+    expect(renderMarkdown(few)).toContain("at 0123456: `a.ts`, `b'.ts`\n");
+    const many = { ...none, treeChanges: [{ sha, files: ['1', '2', '3', '4', '5', '6', '7'] }] };
+    expect(renderText(many)).toContain('at 0123456: 1, 2, 3, 4, 5 and 2 more\n');
   });
 
   it('keeps commit subjects from breaking out of their Markdown code span', () => {
