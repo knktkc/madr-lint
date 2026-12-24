@@ -117,8 +117,9 @@ jobs:
   # nothing, so keep it without write permissions and secrets.
   # A future merge step must not trust this job's output: the script comes from
   # the pull request's own checkout, and it recognises Dependabot commits by
-  # author name, which can be forged. Such a step has to check authorship again
-  # (the `user.login` condition below cannot be forged).
+  # author name, which can be forged. The `user.login` condition below says who
+  # opened the pull request, not who pushed each commit, so such a step has to
+  # verify every commit itself.
   dependabot-scope:
     name: Dependabot scope
     if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'

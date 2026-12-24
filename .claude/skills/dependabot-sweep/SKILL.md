@@ -20,8 +20,12 @@ It is inside only when all of these hold:
 - every dependency is `direct:development` and `version-update:semver-patch`
 - every name is on the allow list: `fast-check`, `tinybench`, `oxlint`, `tsx`,
   `vitest`
-- only the root `package.json` and `pnpm-lock.yaml` change
-- every new version was published at least 3 days ago
+- only the root `package.json` and `pnpm-lock.yaml` change, both of them
+- in `package.json`, only the declared `devDependencies` change, each from one
+  plain range (`^`, `~` or exact) to the declared version
+- in `pnpm-lock.yaml`, no other package changes (`@vitest/*` may move with
+  `vitest`, `@oxlint/*` with `oxlint`), and the declared versions are locked
+- every new version is published, not deprecated, and at least 3 days old
 
 Everything else is outside it, including:
 
@@ -39,15 +43,30 @@ the "Held for the owner in every case" list below.
 Check a bump from a checkout of main, not of the bump's branch:
 
 ```bash
-git fetch origin main pull/<N>/head:dp<N>
+git switch main && git pull --ff-only && pnpm install --frozen-lockfile
+git fetch origin pull/<N>/head:dp<N>
+git rev-parse dp<N>                    # the head that is classified
 pnpm dependabot-scope --head dp<N>    # eligible, or held with every reason
 git branch -D dp<N>
 ```
 
-It cannot tell a security update from a version update once the new version is
-3 days old: confirm that an `eligible` bump is not a security update. The
-`Dependabot scope` CI job only reports, from the pull request's own checkout.
-Until a merge step is approved, merging follows the procedure below.
+Security updates are held because they have no `update-type`: in this
+repository's history, no security update's commit message carries one. This is
+observed behaviour, not a documented guarantee, so before merging an `eligible`
+bump confirm that it is not a security update (look for an alert on the package:
+`gh api repos/{owner}/{repo}/dependabot/alerts`).
+
+**`eligible` is necessary, not sufficient.** The script trusts the commit
+author name, which anyone can set. No merge step exists yet; the
+`Dependabot scope` CI job only reports. A merge step must do these itself:
+
+1. verify every commit's signature through the API: Dependabot's are `verified`,
+   with committer `web-flow`
+   (`gh api repos/{owner}/{repo}/pulls/<N>/commits`)
+2. run the classifier from a checkout and install of main, never of the pull
+   request
+3. merge with `--match-head-commit <sha>` for the head it classified, and
+   classify again after a rebase
 
 A bump outside the scope needs the owner's approval for that sweep:
 
@@ -92,6 +111,7 @@ For each bump that is not held:
    `headRefOid`.
 2. **Not CLEAN.** `DIRTY` or `BEHIND`: `gh pr comment <N> --body "@dependabot rebase"`,
    then wait for the new head and its checks. Do not resolve a conflict by hand.
+   Run the classifier again on the new head.
    `BLOCKED` or `UNSTABLE`: a check is pending or red — wait, or go to 3.
    `UNKNOWN`: GitHub is still computing it; ask again in a few seconds.
 3. **A check is red.** Classify it with `ci-stall-triage`. A stall is rerun
@@ -105,7 +125,10 @@ For each bump that is not held:
    `red-first-check` reads as a tests-first commit). Merging that pull request is
    the owner's decision; carry on with the remaining bumps meanwhile. After it
    merges, ask Dependabot to rebase the bump. Never push to the Dependabot branch.
-4. **Merge.** `gh pr merge <N> --squash`.
+4. **Merge.** Run the classifier on the current head (see "Approval and scope");
+   a bump you merge without asking must be `eligible`. Then
+   `gh pr merge <N> --squash --match-head-commit <sha>`, with the SHA you
+   classified. If the head moved, the merge is refused: start again at 1.
 5. **Next bump.** Start again at 1; expect the other bumps of the same directory
    to be `DIRTY` now.
 
