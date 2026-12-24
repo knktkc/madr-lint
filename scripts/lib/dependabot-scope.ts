@@ -2,6 +2,14 @@
 // auto-merge scope of .claude/skills/dependabot-sweep/SKILL.md? The condition
 // numbers below are this file's own. It classifies only. No I/O:
 // scripts/dependabot-scope.ts collects the data and supplies the fetch.
+// A wrong `eligible` is the severe failure: when in doubt, hold.
+
+import {
+  compareVersions,
+  lockFindings,
+  readLockfile,
+  type Lockfile,
+} from './pnpm-lock-keys.js';
 
 export interface RangeCommit {
   sha: string;
@@ -12,11 +20,27 @@ export interface RangeCommit {
   body: string;
 }
 
+export interface TreeFile {
+  /** The tree entry mode; `100644` is a regular file. */
+  mode: string;
+  /** The content; empty unless the mode is `100644`. */
+  text: string;
+}
+
+/** The two root files at one commit; null when a file is not there. */
+export interface RootFiles {
+  manifest: TreeFile | null;
+  lockfile: TreeFile | null;
+}
+
 export interface ScopeInput {
   /** `merge-base..head`, oldest first. */
   commits: RangeCommit[];
   /** Paths that differ between the merge base and head. */
   files: string[];
+  /** At the merge base. */
+  base: RootFiles;
+  head: RootFiles;
 }
 
 export interface Dependency {
@@ -38,7 +62,7 @@ export interface DependencyReport extends Dependency {
 }
 
 export interface Reason {
-  condition: 1 | 2 | 3 | 4 | 5 | 6;
+  condition: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
   /** A commit, dependency or path: text from the pull request. */
   about: string;
   text: string;
@@ -59,6 +83,7 @@ export interface Lookup {
 }
 
 const BOT = 'dependabot[bot]';
+const REGULAR = '100644';
 /** pnpm's `minimumReleaseAge` of 4320 minutes. */
 const MIN_AGE_DAYS = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -75,7 +100,9 @@ const HELD = new Map([
   ['@types/mdast', UNDECIDED],
   ['@types/picomatch', UNDECIDED],
 ]);
-const ROOT_FILES = new Set(['package.json', 'pnpm-lock.yaml']);
+const ROOT_FILES = ['package.json', 'pnpm-lock.yaml'];
+const PLAIN_VERSION = /^\d+\.\d+\.\d+$/;
+const PLAIN_RANGE = /^([\^~]?)(\d+\.\d+\.\d+)$/;
 const MAX_TEXT_LENGTH = 200;
 
 const HEADER = 'updated-dependencies:';
@@ -101,6 +128,9 @@ export function parseCommitBody(body: string): ParsedBody {
   const start = headers[0]! + 1;
   const end = lines.indexOf('...', start);
   if (end === -1) return refuse('the updated-dependencies block does not end');
+  if (lines.slice(end + 1).some((line) => line === HEADER || ENTRY_LINE.test(line))) {
+    return refuse('entry lines after the end of the updated-dependencies block');
+  }
 
   const entries: Map<string, string>[] = [];
   for (const line of lines.slice(start, end)) {
@@ -136,19 +166,113 @@ export const registryUrl = (name: string): string =>
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
 
-/** Days since `version` was published, or null when the registry does not say. */
-async function ageInDays(name: string, version: string, lookup: Lookup): Promise<number | null> {
+/** Condition 6: the age in days, and why the version is held, if it is. */
+async function published(
+  { name, version }: Dependency,
+  lookup: Lookup,
+): Promise<{ days: number | null; why: string[] }> {
+  const unknown = { days: null, why: ['publish age unknown'] };
+  if (version === undefined) return unknown;
+  if (!PLAIN_VERSION.test(version)) return { days: null, why: ['not a plain x.y.z version'] };
   let packument: unknown;
   try {
     packument = await lookup.fetchJson(registryUrl(name));
   } catch {
+    return unknown;
+  }
+  if (!isRecord(packument) || !isRecord(packument.versions)) return unknown;
+  const manifest = Object.hasOwn(packument.versions, version)
+    ? packument.versions[version]
+    : undefined;
+  if (!isRecord(manifest)) return { days: null, why: ['version is not published'] };
+  const why = Object.hasOwn(manifest, 'deprecated') ? ['version is deprecated'] : [];
+  const times = isRecord(packument.time) ? packument.time : {};
+  const time = Object.hasOwn(times, version) ? times[version] : undefined;
+  const date = typeof time === 'string' ? Date.parse(time) : Number.NaN;
+  if (Number.isNaN(date)) return { days: null, why: [...why, 'publish age unknown'] };
+  const days = (lookup.now.getTime() - date) / DAY_MS;
+  if (days < MIN_AGE_DAYS) why.push(`published less than ${MIN_AGE_DAYS} days ago`);
+  return { days, why };
+}
+
+/** `package.json` as an object, or null. */
+function parseManifest(file: TreeFile): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(file.text);
+    return isRecord(parsed) && !Array.isArray(parsed) ? parsed : null;
+  } catch {
     return null;
   }
-  if (!isRecord(packument) || !isRecord(packument.time)) return null;
-  const time = Object.hasOwn(packument.time, version) ? packument.time[version] : undefined;
-  if (typeof time !== 'string') return null;
-  const published = Date.parse(time);
-  return Number.isNaN(published) ? null : (lookup.now.getTime() - published) / DAY_MS;
+}
+
+const own = (value: unknown, key: string): unknown =>
+  isRecord(value) && Object.hasOwn(value, key) ? value[key] : undefined;
+
+/** The keys under which two objects differ, key order included. */
+function differingKeys(a: unknown, b: unknown, ignored: Set<string>): string[] {
+  const entries = (value: unknown): [string, unknown][] =>
+    isRecord(value) ? Object.entries(value).filter(([key]) => !ignored.has(key)) : [];
+  const [left, right] = [entries(a), entries(b)];
+  if (JSON.stringify(left) === JSON.stringify(right)) return [];
+  const text = (list: [string, unknown][]): Map<string, string | undefined> =>
+    new Map(list.map(([key, value]) => [key, JSON.stringify(value)]));
+  const [before, after] = [text(left), text(right)];
+  const keys = [...new Set([...before.keys(), ...after.keys()])];
+  const differing = keys.filter((key) => before.get(key) !== after.get(key));
+  return differing.length > 0 ? differing : ['the order of the keys'];
+}
+
+/** Condition 7: only the declared devDependencies change, from one plain range to another. */
+function manifestReasons(input: ScopeInput, declared: Dependency[]): Reason[] {
+  const reasons: Reason[] = [];
+  const add = (about: string, text: string, value?: string): void => {
+    reasons.push({ condition: 7, about, text, ...(value === undefined ? {} : { value }) });
+  };
+  const [from, to] = [input.base.manifest, input.head.manifest];
+  if (from?.mode !== REGULAR || to?.mode !== REGULAR) {
+    add('package.json', 'not a regular file before and after');
+    return reasons;
+  }
+  const [before, after] = [parseManifest(from), parseManifest(to)];
+  if (!before || !after) {
+    add('package.json', 'cannot be read');
+    return reasons;
+  }
+
+  const names = new Set(declared.map((d) => d.name));
+  const outside = [
+    ...differingKeys(before, after, new Set(['devDependencies'])),
+    ...differingKeys(before.devDependencies, after.devDependencies, names),
+  ];
+  if (outside.length > 0) {
+    add('package.json', 'changed outside the declared devDependencies', outside.join(', '));
+  }
+  for (const { name, version } of declared) {
+    const range = (manifest: Record<string, unknown>): RegExpExecArray | null => {
+      const value = own(manifest.devDependencies, name);
+      return typeof value === 'string' ? PLAIN_RANGE.exec(value) : null;
+    };
+    const [old, next] = [range(before), range(after)];
+    if (!old || !next) add(name, 'not a devDependency with a plain range in package.json');
+    else if (old[1] !== next[1]) add(name, 'the range operator changed in package.json');
+    else if (next[2] !== version) add(name, 'package.json has another version than declared', next[2]);
+    else if ((compareVersions(next[2]!, old[2]!) ?? 0) <= 0) {
+      add(name, 'the range did not go up in package.json');
+    }
+  }
+  return reasons;
+}
+
+/** Condition 8: see lockFindings. */
+function lockfileReasons(input: ScopeInput, declared: Dependency[]): Reason[] {
+  const read = (file: TreeFile | null): Lockfile | null =>
+    file?.mode === REGULAR ? readLockfile(file.text) : null;
+  const [before, after] = [read(input.base.lockfile), read(input.head.lockfile)];
+  const findings =
+    before && after
+      ? lockFindings(before, after, declared)
+      : [{ about: 'pnpm-lock.yaml', text: 'cannot be read, or is not a regular file' }];
+  return findings.map((finding) => ({ condition: 8, ...finding }));
 }
 
 /** Conditions 2 to 4: what the commit message alone says about a dependency. */
@@ -198,23 +322,23 @@ export async function classify(input: ScopeInput, lookup: Lookup): Promise<Scope
     reasons.push(...failed);
     let age: DependencyReport['age'] = 'not checked';
     if (failed.length === 0) {
-      const { name, version } = dependency;
-      const days = version === undefined ? null : await ageInDays(name, version, lookup);
+      const { days, why } = await published(dependency, lookup);
       age = days ?? 'unknown';
-      if (days === null) {
-        reasons.push({ condition: 6, about: name, text: 'publish age unknown' });
-      } else if (days < MIN_AGE_DAYS) {
-        const text = `published less than ${MIN_AGE_DAYS} days ago`;
-        reasons.push({ condition: 6, about: name, text });
-      }
+      reasons.push(
+        ...why.map((text): Reason => ({ condition: 6, about: dependency.name, text })),
+      );
     }
     const ageDays = typeof age === 'number' ? Math.floor(age) : null;
     dependencies.push({ ...dependency, age, ageDays });
   }
 
-  for (const path of input.files.filter((f) => !ROOT_FILES.has(f))) {
+  for (const path of input.files.filter((f) => !ROOT_FILES.includes(f))) {
     const text = 'changed, but only the root package.json and pnpm-lock.yaml may be';
     reasons.push({ condition: 5, about: path, text });
+  }
+  reasons.push(...manifestReasons(input, declared), ...lockfileReasons(input, declared));
+  for (const path of ROOT_FILES.filter((f) => !input.files.includes(f))) {
+    reasons.push({ condition: 9, about: path, text: 'did not change' });
   }
 
   reasons.sort((a, b) => a.condition - b.condition);

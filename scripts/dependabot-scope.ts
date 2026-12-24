@@ -17,6 +17,8 @@ import {
   renderMarkdown,
   renderText,
   type RangeCommit,
+  type RootFiles,
+  type TreeFile,
 } from './lib/dependabot-scope.js';
 
 const FETCH_TIMEOUT_MS = 10_000;
@@ -42,6 +44,21 @@ function readCommit(sha: string): RangeCommit {
     'log', '-1', '--no-show-signature', '--format=%an%x00%P%x00%B', sha,
   ).split('\0');
   return { sha, author, parents: parents.split(' ').length, body: body.join('\0') };
+}
+
+/** The two root files at `sha`; only a regular file's content is read. */
+function readRootFiles(sha: string): RootFiles {
+  const found = new Map<string, TreeFile>();
+  const listed = git('ls-tree', '-z', sha, '--', 'package.json', 'pnpm-lock.yaml');
+  for (const line of listed.split('\0').filter((l) => l !== '')) {
+    const [mode = '', type = '', object = '', path = ''] = line.split(/[ \t]/);
+    const text = mode === '100644' && type === 'blob' ? git('cat-file', 'blob', object) : '';
+    found.set(path, { mode, text });
+  }
+  return {
+    manifest: found.get('package.json') ?? null,
+    lockfile: found.get('pnpm-lock.yaml') ?? null,
+  };
 }
 
 async function fetchJson(url: string): Promise<unknown> {
@@ -73,7 +90,10 @@ async function main(): Promise<void> {
     .split('\0')
     .filter((path) => path !== '');
 
-  const result = await classify({ commits, files }, { fetchJson, now: new Date() });
+  const result = await classify(
+    { commits, files, base: readRootFiles(from), head: readRootFiles(head) },
+    { fetchJson, now: new Date() },
+  );
   process.stdout.write(renderText(result));
   const summary = process.env.GITHUB_STEP_SUMMARY;
   if (summary) appendFileSync(summary, renderMarkdown(result));
