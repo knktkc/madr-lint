@@ -1959,6 +1959,7 @@ describe('core/config', () => {
           ).toBe('cjs');
         });
 
+        // jiti transpiles src/ on first load, which is slow on cold Windows runners.
         it('reads export default defineConfig(...)', () => {
           const config = bothLoad(
             'madr-lint.config.ts',
@@ -1966,7 +1967,7 @@ describe('core/config', () => {
           );
           expect(config.adrDir).toBe('defined');
           expect(config.rules).toEqual({ 'madr/status-enum': 'off' });
-        });
+        }, 30_000);
 
         it('reads the default export and ignores other named exports', () => {
           expect(
@@ -2005,10 +2006,11 @@ describe('core/config', () => {
           expect(bothLoad(name, content)).toEqual(resolveExtends({}));
         });
 
+        // jiti transpiles src/ on first load, which is slow on cold Windows runners.
         it.for([
           ['json', '.madrlintrc.json'],
           ['ts', 'madr-lint.config.ts'],
-        ] as const)('loads the %s config that init writes', ([format, name]) => {
+        ] as const)('loads the %s config that init writes', { timeout: 30_000 }, ([format, name]) => {
           // The scaffold imports from the published package; point it at the
           // source so the temp dir does not need node_modules.
           const content = renderConfig(format, {
