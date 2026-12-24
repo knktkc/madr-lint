@@ -77,3 +77,37 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm redos
+
+  # Advisory: not a required check. Runs the suite at each tests-only commit, so
+  # it executes code from the pull request: keep `pull_request` (never
+  # `pull_request_target`) and give this job no secrets.
+  red-first:
+    name: RED-first check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The pull request's own commits, not the merge commit GitHub creates.
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Check the commit range
+        # The base branch, not base.sha: that can be older than a commit of main
+        # that was merged into this branch, which would then be judged too.
+        run: |
+          if ! grep -q '"red-first":' package.json; then
+            echo "RED-first: skipped, this branch predates the red-first script"
+            exit 0
+          fi
+          pnpm red-first --base "origin/$BASE_REF" --head HEAD
+        env:
+          BASE_REF: ${{ github.base_ref }}

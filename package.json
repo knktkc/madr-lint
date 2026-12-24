@@ -32,6 +32,7 @@
     "lint": "oxlint src tests",
     "perf:check": "tsx scripts/perf-regression-check.ts",
     "redos": "tsx scripts/redos-scan.ts",
+    "red-first": "tsx scripts/red-first-check.ts",
     "changeset": "changeset",
     "changeset:version": "changeset version",
     "publish-ci": "changeset publish"
