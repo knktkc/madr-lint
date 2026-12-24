@@ -110,7 +110,9 @@ interface Entry {
   key: string;
   lines?: string[];
 }
-const packageEntry = (id: string, resolution = `{integrity: sha512-${id.length}abc==}`): Entry => ({
+/** The integrity the fixtures and the fake registry agree on. */
+const integrityOf = (id: string): string => `sha512-${id.length}abc==`;
+const packageEntry = (id: string, resolution = `{integrity: ${integrityOf(id)}}`): Entry => ({
   key: id,
   lines: [`resolution: ${resolution}`, "engines: {node: '>=18'}"],
 });
@@ -235,13 +237,18 @@ const GROUP: Bump[] = [
   ['tsx', '4.23.15', '4.23.16'],
 ];
 /** Publish times and versions for everything the fixtures declare. */
-const published = (): unknown => {
-  const versions = [VERSION, '4.23.16', '5.1.2', '1.98.1', '5.0.0', '4.12.0'];
+const published = (url: string): unknown => {
+  const name = decodeURIComponent(url.slice('https://registry.npmjs.org/'.length));
+  const versions = [VERSION, '4.23.16', '5.1.2', '1.98.0', '1.98.1', '5.0.0', '4.12.0'];
   return {
     time: Object.fromEntries(versions.map((v) => [v, OLD])),
-    versions: Object.fromEntries(versions.map((v) => [v, {}])),
+    versions: Object.fromEntries(
+      versions.map((v) => [v, { dist: { integrity: integrityOf(`${name}@${v}`) } }]),
+    ),
   };
 };
+/** What the registry says about the default bump. */
+const RELEASE = { dist: { integrity: integrityOf(`fast-check@${VERSION}`) } };
 
 async function run(
   data: ScopeInput,
@@ -409,7 +416,7 @@ describe('dependabot-scope/classify', () => {
   ] as const)('condition 6: a version published at %s is %s', async ([time, verdict, failed]) => {
     const result = await run(input(), () => ({
       time: { [VERSION]: time },
-      versions: { [VERSION]: {} },
+      versions: { [VERSION]: RELEASE },
     }));
     expect(result.verdict).toBe(verdict);
     expect(conditions(result)).toEqual(failed);
@@ -715,7 +722,7 @@ describe('dependabot-scope/pnpm-lock.yaml', () => {
     const data = locked((p) => {
       p.prod = `      picocolors:\n        specifier: ${spec}\n        version: ${version}`;
     });
-    await held(data, /picocolors/);
+    await held(data, /picocolors|cannot be read/);
   });
 
   const text = (change: (lock: string) => string): ScopeInput => {
@@ -782,6 +789,163 @@ describe('dependabot-scope/pnpm-lock.yaml', () => {
     const lines = reasonLines(await run(data));
     expect(lines).toHaveLength(11);
     expect(lines.at(-1)).toContain('5 more');
+  });
+});
+
+describe('dependabot-scope/lockfile entry shapes', () => {
+  const held = async (data: ScopeInput): Promise<void> => {
+    const result = await run(data);
+    expect(result.verdict).toBe('held');
+    expect([...new Set(conditions(result))]).toEqual([8]);
+  };
+  const locked = (edit: (parts: LockParts) => void): ScopeInput => input(repo([FAST_CHECK], edit));
+  const genuine = integrityOf(`fast-check@${VERSION}`);
+
+  it('holds a tarball smuggled in a flow map around the checked resolution', async () => {
+    const data = locked((p) => {
+      p.packages[0]!.lines = [
+        `  {resolution: {integrity: sha512-EVIL==, tarball: 'http://host/evil.tgz'}, engines: "`,
+        `resolution: {integrity: ${genuine}}`,
+        `  "}`,
+      ];
+    });
+    await held(data);
+  });
+
+  const TRAVERSAL = '@vitest/x/../../nanoid/-/nanoid-5.1.2.tgz?/../../../chai';
+
+  it('holds a family name that walks to another tarball', async () => {
+    const data = bumping(['vitest', '4.11.0', VERSION]);
+    const parts = (version: string): LockParts => {
+      const made = partsOf([['vitest', version]]);
+      made.packages.push(packageEntry('chai@6.3.0'));
+      made.snapshots.push({ key: 'chai@6.3.0' });
+      made.snapshots[0]!.lines = ['dependencies:', '  chai: 6.3.0'];
+      return made;
+    };
+    const head = parts(VERSION);
+    head.packages.push(packageEntry(`${TRAVERSAL}@${VERSION}`, '{integrity: sha512-NANOID==}'));
+    head.snapshots.push({ key: `${TRAVERSAL}@${VERSION}` });
+    head.snapshots[0]!.lines = ['dependencies:', `  '${TRAVERSAL}': ${VERSION}`];
+    data.base.lockfile = blob(lockOf(parts('4.11.0')));
+    data.head.lockfile = blob(lockOf(head));
+    await held(data);
+  });
+
+  const BAD = 'a/../b';
+  /** Lines of the moved fast-check entry, under `packages:` or `snapshots:`. */
+  const entryLines =
+    (section: 'packages' | 'snapshots', ...lines: string[]) =>
+    (p: LockParts): void => {
+      const entry = p[section][0]!;
+      entry.lines = [...(section === 'packages' ? entry.lines! : []), ...lines];
+    };
+
+  it.for<[string, (parts: LockParts) => void]>([
+    ['a packages key', (p) => void p.packages.push(packageEntry(`${BAD}@1.0.0`))],
+    ['a snapshots key', (p) => void p.snapshots.push({ key: `${BAD}@1.0.0` })],
+    ['a snapshots key with a tag', (p) => void p.snapshots.push({ key: 'fast-check@latest' })],
+    ['a peer suffix', (p) => void (p.snapshots[0] = { key: `fast-check@4.11.1(${BAD}@1.0.0)` })],
+    ['a dependency', entryLines('snapshots', 'dependencies:', `  ${BAD}: 1.0.0`)],
+    ['a dependency version', entryLines('snapshots', 'dependencies:', '  picocolors: 1.1')],
+    ['a suffix of a value', entryLines('snapshots', 'dependencies:', `  picocolors: 1.1.1(${BAD})`)],
+    ['a peer dependency', entryLines('packages', 'peerDependencies:', `  ${BAD}: ^1.0.0`)],
+    ['a peer note', entryLines('packages', 'peerDependenciesMeta:', `  ${BAD}:`, '    optional: true')],
+    ['a transitive peer', entryLines('snapshots', 'transitivePeerDependencies:', `  - ${BAD}`)],
+    [
+      'an importer',
+      (p) => {
+        p.prod = `      ${BAD}:\n        specifier: ^1.0.0\n        version: 1.0.0`;
+      },
+    ],
+  ])('holds a bad name or version in %s', async ([, edit]) => {
+    await held(locked(edit));
+  });
+
+  it.for<[string, (parts: LockParts) => void]>([
+    ['a flow resolution on its own line', entryLines('packages', '  {tarball: x}')],
+    ['a quoted string left open', entryLines('packages', 'engines: {node: "')],
+    ['a child of a one-line field', entryLines('packages', '  node: x')],
+    ['a flag outside its block', entryLines('packages', '    optional: true')],
+    ['a field under the wrong section', entryLines('snapshots', 'hasBin: true')],
+    ['a child before any block', entryLines('snapshots', '  picocolors: 1.1.1')],
+    ['an unknown engine', entryLines('packages', "engines: {deno: '>=1'}")],
+  ])('holds %s', async ([, edit]) => {
+    await held(locked(edit));
+  });
+
+  it('names the line it does not know', async () => {
+    const result = await run(locked(entryLines('packages', '  {tarball: x}')));
+    expect(renderText(result)).toContain('{tarball: x}');
+  });
+
+  it('accepts every shape pnpm writes', async () => {
+    const data = locked((p) => {
+      p.packages[0]!.lines = [
+        `resolution: {integrity: ${genuine}}`,
+        "engines: {node: ^22.11 || ^24 || >=26, npm: '>=10.9.0', pnpm: '>=10.0.0'}",
+        'cpu: [arm64]',
+        'os: [darwin, linux]',
+        'libc: [glibc]',
+        'hasBin: true',
+        'peerDependencies:',
+        "  '@types/node': ^22.0.0 || >=24.0.0",
+        "  vite-plus: '*'",
+        'peerDependenciesMeta:',
+        "  '@types/node':",
+        '    optional: true',
+      ];
+    });
+    expect((await run(data)).reasons).toEqual([]);
+  });
+
+  it('holds a family name that base does not have', async () => {
+    const data = bumping(['vitest', '4.11.0', VERSION]);
+    const head = partsOf([['vitest', VERSION]]);
+    head.packages.push(packageEntry(`@vitest/evil@${VERSION}`));
+    head.snapshots.push({ key: `@vitest/evil@${VERSION}` });
+    data.head.lockfile = blob(lockOf(head));
+    await held(data);
+  });
+});
+
+describe('dependabot-scope/lockfile integrity', () => {
+  const answer = (integrity: unknown) => () => ({
+    time: { [VERSION]: OLD },
+    versions: { [VERSION]: { dist: { integrity } } },
+  });
+
+  it.for([
+    ['another one', 'sha512-other=='],
+    ['none', undefined],
+  ] as const)('holds when the registry has %s', async ([, integrity]) => {
+    const result = await run(input(), answer(integrity));
+    expect(conditions(result)).toEqual([8]);
+    expect(result.urls).toEqual(['https://registry.npmjs.org/fast-check']);
+  });
+
+  it('looks up each moved family package once, and compares its integrity', async () => {
+    const data = bumping(['vitest', '4.11.0', VERSION]);
+    const parts = (version: string): LockParts => {
+      const made = partsOf([['vitest', version]]);
+      made.packages.push(packageEntry(`@vitest/spy@${version}`));
+      made.snapshots.push({ key: `@vitest/spy@${version}` });
+      return made;
+    };
+    data.base.lockfile = blob(lockOf(parts('4.11.0')));
+    data.head.lockfile = blob(lockOf(parts(VERSION)));
+    const good = await run(data);
+    expect(good.reasons).toEqual([]);
+    expect(good.urls).toEqual([
+      'https://registry.npmjs.org/vitest',
+      'https://registry.npmjs.org/@vitest%2Fspy',
+    ]);
+    const bad = await run(data, (url) => {
+      if (url.includes('spy')) throw new Error('HTTP 500');
+      return published(url);
+    });
+    expect(conditions(bad)).toEqual([8]);
+    expect(reasonLines(bad)[0]).toContain('@vitest/spy');
   });
 });
 
