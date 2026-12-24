@@ -656,6 +656,43 @@ describe('dependabot-scope/pnpm-lock.yaml', () => {
     await held(data, /fast-check/);
   });
 
+  // pnpm takes a `version:` (or `name:`) field of an entry over its key.
+  it.for(['version: 4.11.2', 'name: evil', '"version": 4.11.2', 'patched: true'])(
+    'holds the declared package when its entry says %s',
+    async (field) => {
+      const data = locked((p) => {
+        p.packages[0]!.lines!.push(field);
+      });
+      await held(data, /fast-check/);
+    },
+  );
+
+  const snapshot = (...lines: string[]): ScopeInput =>
+    locked((p) => {
+      p.snapshots[0] = { key: 'fast-check@4.11.1', lines };
+    });
+
+  it.for([
+    'picocolors: link:../evil',
+    'evil: picocolors@1.1.1',
+    'picocolors: https://evil.example/a.tgz',
+  ])('holds the declared package when its snapshot depends on "%s"', async (dependency) => {
+    await held(snapshot('dependencies:', `  ${dependency}`), /fast-check/);
+  });
+
+  it('accepts the snapshot lines that pnpm writes', async () => {
+    const data = snapshot(
+      'dependencies:',
+      "  picocolors: 1.1.1(fast-check@4.11.1)",
+      'optionalDependencies:',
+      '  picocolors: 1.1.1',
+      'transitivePeerDependencies:',
+      '  - supports-color',
+      'optional: true',
+    );
+    expect((await run(data)).reasons).toEqual([]);
+  });
+
   it('holds a changed dependency of an unrelated package', async () => {
     const data = locked((p) => {
       p.snapshots[1] = { key: 'picocolors@1.1.1', lines: ['dependencies:', '  evil: link:evil'] };
