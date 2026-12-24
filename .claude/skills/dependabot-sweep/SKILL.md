@@ -56,12 +56,17 @@ observed behaviour, not a documented guarantee, so before merging an `eligible`
 bump confirm that it is not a security update (look for an alert on the package:
 `gh api repos/{owner}/{repo}/dependabot/alerts`).
 
-**`eligible` is necessary, not sufficient.** The script trusts the commit
-author name, which anyone can set. No merge step exists yet; the
-`Dependabot scope` CI job only reports. A merge step must do these itself:
+**`eligible` is necessary, not sufficient.** Its `package.json` and lockfile
+conditions are a consistency check against Dependabot faults (a message that
+declares another version than the diff) and transitive movement. They are not a
+security boundary: a line scanner cannot be made to agree with pnpm's YAML
+parser on every input. Authenticity is a separate check that comes first: every
+commit is `verified` with the API author `dependabot[bot]` (step 4). No merge
+step exists yet; the `Dependabot scope` CI job only reports. A merge step must do
+these itself:
 
-1. verify every commit's signature through the API: Dependabot's are `verified`,
-   with committer `web-flow`
+1. verify every commit through the API: `commit.verification.verified` is true
+   and `author.login` is `dependabot[bot]`
    (`gh api repos/{owner}/{repo}/pulls/<N>/commits`)
 2. run the classifier from a checkout and install of main, never of the pull
    request
@@ -125,8 +130,15 @@ For each bump that is not held:
    `red-first-check` reads as a tests-first commit). Merging that pull request is
    the owner's decision; carry on with the remaining bumps meanwhile. After it
    merges, ask Dependabot to rebase the bump. Never push to the Dependabot branch.
-4. **Merge.** Run the classifier on the current head (see "Approval and scope");
-   a bump you merge without asking must be `eligible`. Then
+4. **Merge.** First check who made the commits:
+
+   ```bash
+   gh api repos/{owner}/{repo}/pulls/<N>/commits --jq '.[] | [.sha[0:7], .author.login, .commit.verification.verified] | @tsv'
+   ```
+
+   Every line must show `dependabot[bot]` and `true`; otherwise stop and report.
+   Then run the classifier on the current head (see "Approval and scope"); a
+   bump you merge without asking must be `eligible`. Then
    `gh pr merge <N> --squash --match-head-commit <sha>`, with the SHA you
    classified. If the head moved, the merge is refused: start again at 1.
 5. **Next bump.** Start again at 1; expect the other bumps of the same directory
