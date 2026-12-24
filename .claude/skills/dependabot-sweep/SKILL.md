@@ -10,8 +10,46 @@ explicit `gh pr merge --squash` after its own checks pass on its current head.
 
 ## Approval and scope
 
-**Standing scope: none recorded.** The owner sets it; this skill does not. Until
-a scope is written here, a sweep needs the owner's approval for that sweep:
+**Standing scope (decided by the owner on 2026-12-24):** patch updates of
+development dependencies that are not part of the build or release chain. The
+owner sets it; this skill does not. A bump inside it needs no further approval.
+It is inside only when all of these hold:
+
+- every commit of the pull request is Dependabot's, with a readable
+  `updated-dependencies:` block
+- every dependency is `direct:development` and `version-update:semver-patch`
+- every name is on the allow list: `fast-check`, `tinybench`, `oxlint`, `tsx`,
+  `vitest`
+- only the root `package.json` and `pnpm-lock.yaml` change
+- every new version was published at least 3 days ago
+
+Everything else is outside it, including:
+
+| Outside the scope | Reason |
+|---|---|
+| `tsup`, `typescript`, `@changesets/cli`, `@changesets/changelog-github` | runs in the release workflow |
+| `vite`, `@types/node`, `@types/mdast`, `@types/picomatch` | not decided by the owner yet |
+| any other name | not on the allow list |
+| `/website` and `github-actions` bumps | outside the scope |
+| security updates and indirect dependencies | outside the scope |
+
+The script prints `held` for every bump outside the standing scope. That is not
+the "Held for the owner in every case" list below.
+
+Check a bump from a checkout of main, not of the bump's branch:
+
+```bash
+git fetch origin main pull/<N>/head:dp<N>
+pnpm dependabot-scope --head dp<N>    # eligible, or held with every reason
+git branch -D dp<N>
+```
+
+It cannot tell a security update from a version update once the new version is
+3 days old: confirm that an `eligible` bump is not a security update. The
+`Dependabot scope` CI job only reports, from the pull request's own checkout.
+Until a merge step is approved, merging follows the procedure below.
+
+A bump outside the scope needs the owner's approval for that sweep:
 
 - The owner asking for the sweep ("clear the Dependabot PRs") **is** that
   approval for every bump that is not held below. Do not ask again.
