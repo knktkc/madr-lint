@@ -5,6 +5,11 @@
 //
 //   pnpm dependabot-scope [--base origin/main] [--head HEAD]
 //
+// `eligible` says the diff is consistent with a patch bump in scope. It does NOT
+// say who wrote the commits, and it is not a security boundary: check first that
+// every commit is `verification.verified == true` with API
+// `author.login == "dependabot[bot]"`.
+//
 // Exit codes: 0 eligible or held, 2 the check itself could not run.
 //
 // It runs on pull requests: pass git-derived text only as an argument-array

@@ -1,7 +1,18 @@
 // What a `pnpm-lock.yaml` (lockfileVersion 9.0) may change in a patch bump,
-// read by line scanning. It accepts only the form pnpm writes: anything else is
-// unreadable, so that a line is never read differently than pnpm reads it.
-// No I/O.
+// read by line scanning. No I/O: the caller compares `releases` with the registry.
+//
+// This is a consistency check against Dependabot faults (a message that declares
+// another version than the diff, #210) and transitive movement (#243 moved
+// `magic-string`). It is NOT a security boundary: a line scanner cannot be made
+// to agree with pnpm's YAML parser on every input. Whether the commits are
+// Dependabot's is a separate check that comes first: every commit has
+// `verification.verified == true` and API `author.login == "dependabot[bot]"`.
+//
+// Known limits, each fail-closed or bounded:
+// - the bumped package's own snapshot dependencies are not compared with its
+//   registry manifest (bounded: they can only name packages already locked)
+// - an importer whose specifier and version disagree, or an odd key suffix, is
+//   left to pnpm, which refuses to install it
 
 export interface Bumped {
   name: string;
@@ -39,21 +50,101 @@ export interface Lockfile {
 }
 
 const PARSED = new Set(['importers', 'packages', 'snapshots']);
+
+// Names, versions and ranges, in the forms the real lockfile contains.
+const NAME = String.raw`(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*`;
+const VERSION = String.raw`\d+\.\d+\.\d+`;
+/** A name as a YAML key or item: plain, or in single quotes. */
+const YAML_NAME = `(?:'${NAME}'|${NAME})`;
+const RANGE = String.raw`(?:'[0-9A-Za-z.<>=^~|* -]+'|[\^~0-9][0-9A-Za-z.<>=^~| -]*)`;
+const IS_NAME = new RegExp(`^${NAME}$`);
+const IS_RANGE = new RegExp(`^${RANGE}$`);
+const ID_START = new RegExp(`^${NAME}@${VERSION}`);
+const VERSION_START = new RegExp(`^${VERSION}`);
+
+/** The rest of `text` after the peer suffix `(name@x.y.z(…))…`. */
+function afterPeers(text: string): string {
+  let rest = text;
+  while (rest.startsWith('(')) {
+    const id = ID_START.exec(rest.slice(1));
+    if (!id) return rest;
+    const inner = afterPeers(rest.slice(1 + id[0].length));
+    if (!inner.startsWith(')')) return rest;
+    rest = inner.slice(1);
+  }
+  return rest;
+}
+
+/** `x.y.z`, with or without a peer suffix. */
+function isVersion(text: string): boolean {
+  const version = VERSION_START.exec(text);
+  return version !== null && afterPeers(text.slice(version[0].length)) === '';
+}
+
+// Every line that a new or changed entry may have. Nothing else, so no flow
+// collection or quoted string beyond what a shape spells out.
+const ENGINE = `(?:iojs|node|npm|pnpm|yarn): ${RANGE}`;
+const ITEMS = String.raw`\[[a-z0-9]+(?:, [a-z0-9]+)*\]`;
+const RESOLUTION = /^ {4}resolution: \{integrity: (sha512-[A-Za-z0-9+/]+={0,2})\}$/;
+
+interface Shape {
+  line: RegExp;
+  /** The shapes of the lines under this one. */
+  children?: Shape[];
+}
+
+const PACKAGE_SHAPES: Shape[] = [
+  { line: RESOLUTION },
+  { line: new RegExp(`^ {4}engines: \\{${ENGINE}(?:, ${ENGINE})*\\}$`) },
+  { line: /^ {4}hasBin: true$/ },
+  { line: new RegExp(`^ {4}(?:cpu|os|libc): ${ITEMS}$`) },
+  {
+    line: /^ {4}peerDependencies:$/,
+    children: [{ line: new RegExp(`^ {6}${YAML_NAME}: ${RANGE}$`) }],
+  },
+  {
+    line: /^ {4}peerDependenciesMeta:$/,
+    children: [
+      {
+        line: new RegExp(`^ {6}${YAML_NAME}:$`),
+        children: [{ line: /^ {8}optional: true$/ }],
+      },
+    ],
+  },
+];
+
+/** `name: x.y.z`, with the name and the version in groups. */
+const DEPENDENCY = new RegExp(`^ {6}(?:'(${NAME})'|(${NAME})): (${VERSION}.*)$`);
+const SNAPSHOT_SHAPES: Shape[] = [
+  { line: /^ {4}(?:dependencies|optionalDependencies):$/, children: [{ line: DEPENDENCY }] },
+  {
+    line: /^ {4}transitivePeerDependencies:$/,
+    children: [{ line: new RegExp(`^ {6}- ${YAML_NAME}$`) }],
+  },
+  { line: /^ {4}optional: true$/ },
+];
+
+/** The first line that no shape allows where it stands. */
+function unknownLine(lines: string[], shapes: Shape[]): string | undefined {
+  const open: Shape[][] = [shapes];
+  for (const line of lines) {
+    let depth = open.length - 1;
+    let shape: Shape | undefined;
+    for (; depth >= 0 && !shape; depth--) shape = open[depth]!.find((s) => s.line.test(line));
+    const value = shape?.line === DEPENDENCY ? DEPENDENCY.exec(line)![3]! : undefined;
+    if (!shape || (value !== undefined && !isVersion(value))) return line;
+    open.length = depth + 2;
+    if (shape.children) open.push(shape.children);
+  }
+  return undefined;
+}
+
 /** A plain or single-quoted key at the start of a YAML mapping line. */
 const KEY = String.raw`(?:'([^']+)'|([^\s'"?&*!|>{}[\]#%@\x60-][^\s'"]*))`;
 const ENTRY_KEY = new RegExp(`^  ${KEY}:( \\{\\})?$`);
 const GROUP_KEY = /^ {4}(dependencies|devDependencies|optionalDependencies):$/;
 const NAME_KEY = new RegExp(`^ {6}${KEY}:$`);
 const FIELD = /^ {8}(specifier|version): (\S.*)$/;
-/** A dependency line of a snapshot that names a plain version. */
-const DEPENDENCY = new RegExp(`^ {6}${KEY}: \\d+\\.\\d+\\.\\d+(?:\\(.*\\))?$`);
-const INTEGRITY = /^ {4}resolution: \{integrity: sha512-[A-Za-z0-9+/]+={0,2}\}$/;
-// The fields of a `packages:` entry that are known to be harmless. pnpm takes a
-// `version:` or `name:` field over the key, so no other field is accepted.
-const FIELD_KEY = /^ {4}(?:cpu|engines|hasBin|libc|os|peerDependencies|peerDependenciesMeta):(?: |$)/;
-/** The other lines of a snapshot that pnpm writes, besides DEPENDENCY. */
-const SNAPSHOT_LINE =
-  /^(?: {4}(?:dependencies|optionalDependencies|transitivePeerDependencies):| {4}optional: true| {6}- '?[@\w./-]+'?)$/;
 const FAMILIES = new Map([
   ['vitest', '@vitest/'],
   ['oxlint', '@oxlint/'],
@@ -62,7 +153,8 @@ const MAX_PACKAGES = 10;
 
 export const withoutPeers = (text: string): string => text.split('(', 1)[0]!;
 
-function readEntries(lines: string[]): Entry[] | null {
+/** `peers`: whether keys may carry a peer suffix, as under `snapshots:`. */
+function readEntries(lines: string[], peers: boolean): Entry[] | null {
   const entries: Entry[] = [];
   const keys = new Set<string>();
   for (const line of lines) {
@@ -77,8 +169,11 @@ function readEntries(lines: string[]): Entry[] | null {
     keys.add(key);
     const id = withoutPeers(key);
     const at = id.lastIndexOf('@');
-    if (at <= 0 || at === id.length - 1) return null;
-    entries.push({ key, id, name: id.slice(0, at), version: id.slice(at + 1), lines: [] });
+    if (at <= 0) return null;
+    const [name, version] = [id.slice(0, at), id.slice(at + 1)];
+    if (!IS_NAME.test(name) || !isVersion(key.slice(at + 1))) return null;
+    if (!peers && key !== id) return null;
+    entries.push({ key, id, name, version, lines: [] });
   }
   return entries;
 }
@@ -100,7 +195,7 @@ function readImporter(lines: string[]): Lockfile['groups'] | null {
       groups.set(groupName, group);
     } else if (nameMatch && group) {
       const name = nameMatch[1] ?? nameMatch[2]!;
-      if (names.some(([g, n]) => g === group && n === name)) return null;
+      if (!IS_NAME.test(name) || names.some(([g, n]) => g === group && n === name)) return null;
       fields = new Map();
       names.push([group, name, fields]);
     } else if (field && fields && !fields.has(field[1]!)) {
@@ -113,6 +208,7 @@ function readImporter(lines: string[]): Lockfile['groups'] | null {
     const specifier = found.get('specifier');
     const version = found.get('version');
     if (specifier === undefined || version === undefined) return null;
+    if (!IS_RANGE.test(specifier) || !isVersion(version)) return null;
     owner.set(name, { specifier, version });
   }
   return groups;
@@ -139,8 +235,8 @@ export function readLockfile(text: string): Lockfile | null {
   if (!sections.has('lockfileVersion')) return null;
   const body = (name: string): string[] => sections.get(name)?.slice(1) ?? [];
   const groups = readImporter(body('importers'));
-  const packages = readEntries(body('packages'));
-  const snapshots = readEntries(body('snapshots'));
+  const packages = readEntries(body('packages'), false);
+  const snapshots = readEntries(body('snapshots'), true);
   if (!groups || !packages || !snapshots) return null;
   const other = new Map(
     [...sections]
@@ -229,11 +325,20 @@ function changedNames(base: Entry[], head: Entry[], allowed: (name: string) => b
   return new Set([...new Set([...before.keys(), ...after.keys()])].filter(differs));
 }
 
+/** A locked package whose integrity the caller has to compare with the registry. */
+export interface Release {
+  /** The declared dependency that lets it move. */
+  owner: string;
+  name: string;
+  version: string;
+  integrity: string | undefined;
+}
+
 export function lockFindings(
   base: Lockfile,
   head: Lockfile,
   declared: readonly Bumped[],
-): LockFinding[] {
+): { findings: LockFinding[]; releases: Release[] } {
   const names = new Set(declared.map((d) => d.name));
   const findings: LockFinding[] = [];
 
@@ -248,12 +353,14 @@ export function lockFindings(
   findings.push(...declared.flatMap((d) => importerFindings(base, head, d)));
   findings.push(...otherImporterFindings(base, head, names));
 
-  // The versions an allowed name may move to.
-  const targets = (name: string): (string | undefined)[] =>
-    declared
-      .filter((d) => d.name === name || name.startsWith(FAMILIES.get(d.name) ?? '\n'))
-      .map((d) => d.version);
-  const allowed = (name: string): boolean => targets(name).length > 0;
+  // What may move: the declared names, and family members that base already has.
+  const inBase = new Set([...base.packages, ...base.snapshots].map((e) => e.name));
+  const owners = (name: string): Bumped[] =>
+    declared.filter(
+      (d) => d.name === name || (inBase.has(name) && name.startsWith(FAMILIES.get(d.name) ?? '\n')),
+    );
+  const targets = (name: string): (string | undefined)[] => owners(name).map((d) => d.version);
+  const allowed = (name: string): boolean => owners(name).length > 0;
 
   // A snapshot of another package may follow an allowed one, and nothing else.
   const snapshot = ({ id, lines }: Entry): string =>
@@ -262,7 +369,8 @@ export function lockFindings(
       ...lines
         .filter((line) => {
           const dependency = DEPENDENCY.exec(line);
-          return !(dependency && allowed(dependency[1] ?? dependency[2]!));
+          const name = dependency?.[1] ?? dependency?.[2];
+          return !(name !== undefined && allowed(name) && isVersion(dependency![3]!));
         })
         .map((line) => line.replace(/^( {6}[^:]+: [^\s(]+)\(.*\)$/, '$1')),
     ].join('\n');
@@ -292,25 +400,46 @@ export function lockFindings(
       text: 'not at the declared version',
     })),
   );
-  // New and changed entries of the allowed names: nothing but what pnpm writes.
+  // Every new or changed entry, whoever it is: only the known lines.
   const whole = (e: Entry): string => [e.key, ...e.lines].join('\n');
   const changed = (before: Entry[], after: Entry[]): Entry[] => {
     const unchanged = new Set(before.map(whole));
-    return after.filter((e) => allowed(e.name) && !unchanged.has(whole(e)));
+    return after.filter((e) => !unchanged.has(whole(e)));
   };
-  for (const entry of changed(base.packages, head.packages)) {
-    const fields = entry.lines.filter((l) => !l.startsWith('      '));
-    const resolved = fields.filter((l) => INTEGRITY.test(l));
-    if (resolved.length !== 1 || !fields.every((l) => INTEGRITY.test(l) || FIELD_KEY.test(l))) {
-      const text = 'not resolved by a registry integrity alone, or has an unknown field';
-      findings.push({ about: entry.id, text });
+  const check = (entries: Entry[], shapes: Shape[]): void => {
+    for (const entry of entries) {
+      const line = unknownLine(entry.lines, shapes);
+      if (line !== undefined) {
+        const text = 'its entry in pnpm-lock.yaml has an unknown line';
+        findings.push({ about: entry.id, text, value: line });
+      }
+    }
+  };
+  const movedPackages = changed(base.packages, head.packages);
+  check(movedPackages, PACKAGE_SHAPES);
+  check(changed(base.snapshots, head.snapshots), SNAPSHOT_SHAPES);
+
+  const integrities = (entry: Entry | undefined): string[] =>
+    (entry?.lines ?? []).flatMap((l) => RESOLUTION.exec(l)?.[1] ?? []);
+  for (const entry of movedPackages) {
+    if (integrities(entry).length !== 1) {
+      findings.push({ about: entry.id, text: 'not resolved by one registry integrity' });
     }
   }
-  for (const entry of changed(base.snapshots, head.snapshots)) {
-    if (!entry.lines.every((l) => DEPENDENCY.test(l) || SNAPSHOT_LINE.test(l))) {
-      const text = 'its snapshot has a line that is not a plain version dependency';
-      findings.push({ about: entry.id, text });
-    }
+
+  // The declared packages, moved or not, and the family members that moved.
+  const releases = new Map<string, Release>();
+  const release = (owner: string, name: string, version: string): void => {
+    const entry = head.packages.find((e) => e.name === name && e.version === version);
+    const [integrity] = integrities(entry);
+    releases.set(`${name}@${version}`, { owner, name, version, integrity });
+  };
+  for (const { name, version } of declared) {
+    if (version !== undefined) release(name, name, version);
   }
-  return findings;
+  for (const entry of movedPackages) {
+    const [owner] = owners(entry.name);
+    if (owner) release(owner.name, entry.name, entry.version);
+  }
+  return { findings, releases: [...releases.values()] };
 }

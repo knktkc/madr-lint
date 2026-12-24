@@ -3,6 +3,12 @@
 // numbers below are this file's own. It classifies only. No I/O:
 // scripts/dependabot-scope.ts collects the data and supplies the fetch.
 // A wrong `eligible` is the severe failure: when in doubt, hold.
+//
+// Conditions 7 to 9 are a consistency check against Dependabot faults (#210
+// declared 8.3.6 and bumped 8.3.7) and transitive movement (#243 moved
+// `magic-string`). They are not a security boundary. Authenticity is a separate
+// check that comes first: every commit `verification.verified == true` with API
+// `author.login == "dependabot[bot]"`.
 
 import {
   compareVersions,
@@ -195,6 +201,20 @@ async function published(
   return { days, why };
 }
 
+async function registryIntegrity(
+  name: string,
+  version: string,
+  lookup: Lookup,
+): Promise<string | undefined> {
+  try {
+    const packument = await lookup.fetchJson(registryUrl(name));
+    const value = own(own(own(own(packument, 'versions'), version), 'dist'), 'integrity');
+    return typeof value === 'string' ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** `package.json` as an object, or null. */
 function parseManifest(file: TreeFile): Record<string, unknown> | null {
   try {
@@ -263,15 +283,31 @@ function manifestReasons(input: ScopeInput, declared: Dependency[]): Reason[] {
   return reasons;
 }
 
-/** Condition 8: see lockFindings. */
-function lockfileReasons(input: ScopeInput, declared: Dependency[]): Reason[] {
+/**
+ * Condition 8: see lockFindings. `passed` are the declared names that no other
+ * condition about the registry holds: only their releases are looked up.
+ */
+async function lockfileReasons(
+  input: ScopeInput,
+  declared: Dependency[],
+  passed: Set<string>,
+  lookup: Lookup,
+): Promise<Reason[]> {
   const read = (file: TreeFile | null): Lockfile | null =>
     file?.mode === REGULAR ? readLockfile(file.text) : null;
   const [before, after] = [read(input.base.lockfile), read(input.head.lockfile)];
-  const findings =
-    before && after
-      ? lockFindings(before, after, declared)
-      : [{ about: 'pnpm-lock.yaml', text: 'cannot be read, or is not a regular file' }];
+  if (!before || !after) {
+    const text = 'cannot be read, or is not a regular file';
+    return [{ condition: 8, about: 'pnpm-lock.yaml', text }];
+  }
+  const { findings, releases } = lockFindings(before, after, declared);
+  for (const { owner, name, version, integrity } of releases) {
+    if (!passed.has(owner)) continue;
+    if (integrity === undefined || integrity !== (await registryIntegrity(name, version, lookup))) {
+      const text = "integrity in pnpm-lock.yaml is not the registry's";
+      findings.push({ about: `${name}@${version}`, text });
+    }
+  }
   return findings.map((finding) => ({ condition: 8, ...finding }));
 }
 
@@ -316,13 +352,25 @@ export async function classify(input: ScopeInput, lookup: Lookup): Promise<Scope
     }
   }
 
+  // One request per package, whoever asks.
+  const requests = new Map<string, Promise<unknown>>();
+  const registry: Lookup = {
+    now: lookup.now,
+    fetchJson: (url) => {
+      const request = requests.get(url) ?? lookup.fetchJson(url);
+      requests.set(url, request);
+      return request;
+    },
+  };
+  const passed = new Set<string>();
   const dependencies: DependencyReport[] = [];
   for (const dependency of declared) {
     const failed = declaredReasons(dependency);
     reasons.push(...failed);
     let age: DependencyReport['age'] = 'not checked';
     if (failed.length === 0) {
-      const { days, why } = await published(dependency, lookup);
+      const { days, why } = await published(dependency, registry);
+      if (why.length === 0) passed.add(dependency.name);
       age = days ?? 'unknown';
       reasons.push(
         ...why.map((text): Reason => ({ condition: 6, about: dependency.name, text })),
@@ -336,7 +384,10 @@ export async function classify(input: ScopeInput, lookup: Lookup): Promise<Scope
     const text = 'changed, but only the root package.json and pnpm-lock.yaml may be';
     reasons.push({ condition: 5, about: path, text });
   }
-  reasons.push(...manifestReasons(input, declared), ...lockfileReasons(input, declared));
+  reasons.push(
+    ...manifestReasons(input, declared),
+    ...(await lockfileReasons(input, declared, passed, registry)),
+  );
   for (const path of ROOT_FILES.filter((f) => !input.files.includes(f))) {
     reasons.push({ condition: 9, about: path, text: 'did not change' });
   }
