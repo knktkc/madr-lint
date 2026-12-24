@@ -48,7 +48,12 @@ const FIELD = /^ {8}(specifier|version): (\S.*)$/;
 /** A dependency line of a snapshot that names a plain version. */
 const DEPENDENCY = new RegExp(`^ {6}${KEY}: \\d+\\.\\d+\\.\\d+(?:\\(.*\\))?$`);
 const INTEGRITY = /^ {4}resolution: \{integrity: sha512-[A-Za-z0-9+/]+={0,2}\}$/;
-const FIELD_KEY = /^ {4}(?!resolution:)[A-Za-z]+:(?: |$)/;
+// The fields of a `packages:` entry that are known to be harmless. pnpm takes a
+// `version:` or `name:` field over the key, so no other field is accepted.
+const FIELD_KEY = /^ {4}(?:cpu|engines|hasBin|libc|os|peerDependencies|peerDependenciesMeta):(?: |$)/;
+/** The other lines of a snapshot that pnpm writes, besides DEPENDENCY. */
+const SNAPSHOT_LINE =
+  /^(?: {4}(?:dependencies|optionalDependencies|transitivePeerDependencies):| {4}optional: true| {6}- '?[@\w./-]+'?)$/;
 const FAMILIES = new Map([
   ['vitest', '@vitest/'],
   ['oxlint', '@oxlint/'],
@@ -287,13 +292,24 @@ export function lockFindings(
       text: 'not at the declared version',
     })),
   );
-  const unchanged = new Set(base.packages.map((e) => [e.key, ...e.lines].join('\n')));
-  for (const entry of head.packages) {
-    if (!allowed(entry.name) || unchanged.has([entry.key, ...entry.lines].join('\n'))) continue;
+  // New and changed entries of the allowed names: nothing but what pnpm writes.
+  const whole = (e: Entry): string => [e.key, ...e.lines].join('\n');
+  const changed = (before: Entry[], after: Entry[]): Entry[] => {
+    const unchanged = new Set(before.map(whole));
+    return after.filter((e) => allowed(e.name) && !unchanged.has(whole(e)));
+  };
+  for (const entry of changed(base.packages, head.packages)) {
     const fields = entry.lines.filter((l) => !l.startsWith('      '));
     const resolved = fields.filter((l) => INTEGRITY.test(l));
     if (resolved.length !== 1 || !fields.every((l) => INTEGRITY.test(l) || FIELD_KEY.test(l))) {
-      findings.push({ about: entry.id, text: 'not resolved by a registry integrity alone' });
+      const text = 'not resolved by a registry integrity alone, or has an unknown field';
+      findings.push({ about: entry.id, text });
+    }
+  }
+  for (const entry of changed(base.snapshots, head.snapshots)) {
+    if (!entry.lines.every((l) => DEPENDENCY.test(l) || SNAPSHOT_LINE.test(l))) {
+      const text = 'its snapshot has a line that is not a plain version dependency';
+      findings.push({ about: entry.id, text });
     }
   }
   return findings;
